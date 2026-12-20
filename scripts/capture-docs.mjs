@@ -76,9 +76,19 @@ for (const theme of ["dark", "light"]) {
     });
     const raw = /data-check="([^"]*)"/.exec(dom)?.[1] || "{}";
     const checks = JSON.parse(raw.replaceAll("&quot;", '"'));
-    const ok = shot.expect(checks) && checks.overflowX === false && checks.icons >= 30;
+    const ok =
+      shot.expect(checks) &&
+      checks.overflowX === false &&
+      checks.icons >= 30 &&
+      checks.overlaps === 0 &&
+      checks.clipped === 0 &&
+      checks.lowContrast === 0;
     if (!ok) failed = true;
     const file = out + "/" + shot.name + "-" + theme + ".png";
+    if (process.argv.includes("--check")) {
+      console.log((ok ? "ok   " : "FAIL ") + shot.name + " " + theme);
+      continue;
+    }
     execFileSync(chrome, [...base, "--screenshot=" + resolve(file), url], {
       stdio: "ignore",
     });

@@ -13,7 +13,8 @@
     "install:morph": "node scripts/install.mjs",
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
     "format": "prettier --write src scripts",
-    "docs:images": "node scripts/capture-docs.mjs"
+    "docs:images": "node scripts/capture-docs.mjs",
+    "docs:images:check": "node scripts/capture-docs.mjs --check"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
