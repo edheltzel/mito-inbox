@@ -36,7 +36,18 @@ export function narrowTopImpl(ctx) {
 }
 
 export function projectButtonsImpl(ctx) {
-  const { activeProjects, button, cell, count, countFor, placeOnly, places, stats, text, toggle } = ctx();
+  const {
+    activeProjects,
+    button,
+    cell,
+    count,
+    countFor,
+    placeOnly,
+    places,
+    stats,
+    text,
+    toggle,
+  } = ctx();
   return (cell.state.all_projects ? stats : activeProjects).map((p) =>
     button(
       {

@@ -412,6 +412,10 @@
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   margin: 12px 0;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface, var(--background));
 }
 .home .details summary {
   display: flex;
@@ -529,6 +533,10 @@
 .home .navBtn svg {
   width: 14px;
   height: 14px;
+}
+.home .details[open] {
+  max-height: 45%;
+  overflow: auto;
 }
 .home .navSheet {
   position: absolute;

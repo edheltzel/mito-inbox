@@ -1379,7 +1379,7 @@ export default ({ h, hooks, icon, tokens }) =>
             "aria-expanded": !!(cell.state.projects || sheet),
             onClick: () => setState({ set: { projects: !cell.state.projects } }),
           },
-          icon(cell.state.projects ? "chevron-down" : "chevron-right"),
+          icon(cell.state.projects || sheet ? "chevron-down" : "chevron-right"),
           "Projects",
         ),
         (cell.state.projects || sheet) && projectButtons,
