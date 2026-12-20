@@ -1,8 +1,53 @@
 # Mito Inbox
 
-An Empryo Morph that turns your agents' questions, running work and results into one inbox. Click **Mito Inbox** in the desktop title bar. Each piece of work is one thread, like an email conversation. Pick a quick filter, open a thread to read and answer it, or pick a project to see its threads. A dot means unread, not blocked.
+An Empryo Morph that turns your agents' questions, running work and results into one inbox. Click **Mito Inbox** in the desktop title bar. Each piece of work is one thread, like an email conversation. Answer a question, check what is running, or archive what is done.
 
-It works from Empryo's own lane data and asks. Nothing else is needed. An optional "Mito mode" reads board-card notes, tracks delivery receipts and remembers rules; see [Configuration](docs/configuration.md) and [the board contract](docs/board-contract.md).
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+<img src="docs/images/hero-light.png" alt="The Mito Inbox: a side menu with unread and type counts, quick filter chips, and threads grouped under Needs you, Running and Updates." width="900">
+</picture>
+</p>
+
+It works from Empryo's own lane data and asks, so nothing else is needed. An optional "Mito mode" reads board-card notes, tracks delivery receipts and remembers rules. See [Configuration](docs/configuration.md) and [the board contract](docs/board-contract.md).
+
+## What you get
+
+<table>
+<tr>
+<td width="50%"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
+<img src="docs/images/reader-light.png" alt="An open thread: the question and its two choices at the top, the context below, and the reply box fixed at the bottom." width="430">
+</picture><br><b>Question first.</b> The question and the choices lead. Context and sender details follow. The reply box stays at the bottom.</td>
+<td width="50%"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/filters-dark.png">
+<img src="docs/images/filters-light.png" alt="The Files and PRs filter is on. A line under the chips says the list shows threads with a pull request, diff or screenshot." width="430">
+</picture><br><b>Filters that explain themselves.</b> Every count matches what a click shows.</td>
+</tr>
+<tr>
+<td width="50%"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/bulk-dark.png">
+<img src="docs/images/bulk-light.png" alt="Three threads are selected. A bar shows three selected with Archive, Mark read, Mark unread, Skip and Clear." width="430">
+</picture><br><b>Bulk edit.</b> Select rows, then archive, mark or skip them with one Undo.</td>
+<td width="50%"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/archived-dark.png">
+<img src="docs/images/archived-light.png" alt="The Archived view lists two threads. Each row has a Move to Inbox button." width="430">
+</picture><br><b>Archive.</b> Nothing is deleted. A new message brings a thread back.</td>
+</tr>
+</table>
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-list-dark.png">
+<img src="docs/images/narrow-list-light.png" alt="The narrow layout: an Inbox menu button, quick filter chips and the thread list." width="260">
+</picture>
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-menu-dark.png">
+<img src="docs/images/narrow-menu-light.png" alt="The narrow layout with the Inbox menu open as a sheet: Unread, the four types, Archived, Projects and Settings." width="260">
+</picture>
+</p>
+
+Under 800 px the side menu becomes an **Inbox** button that opens it as a sheet.
 
 ## Install
 
@@ -14,7 +59,7 @@ Needs the Empryo desktop app (runtime 3) with Mito turned on. Copy `mito-home.js
 | `~/.empryo/morphs/` | you, in every repository |
 | `.cells/` in a repository (committed) | everyone who clones it |
 
-To install from a checkout, run `node scripts/install.mjs` (add `--dir <folder>` for another folder, and `--mito-mode` to default the three board features on).
+To install from a checkout, run `node scripts/install.mjs`. Add `--dir <folder>` for another folder, and `--mito-mode` to default the three board features on.
 
 The desktop loads the bundle without a build. The CLI may show Off because the manifest requests desktop only. Leave the active theme alone. See [Cells and Morphs](https://empryo.com/docs/tools/morphs.md).
 
@@ -28,7 +73,14 @@ The desktop loads the bundle without a build. The CLI may show Off because the m
 
 ## Configuration
 
-Four variables, set once in Cells & Morphs and stored outside the file: `AGENT_NAME`, `BOARD_NOTES`, `RECEIPTS`, `RULES`. All of the board features are off by default. See [Configuration](docs/configuration.md).
+Four variables, set once in Cells & Morphs and stored outside the file: `AGENT_NAME`, `BOARD_NOTES`, `RECEIPTS`, `RULES`. All board features are off by default. See [Configuration](docs/configuration.md).
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-mito-dark.png">
+<img src="docs/images/settings-mito-light.png" alt="The Settings page with Mito mode on: layout, top bar, action buttons, and what a reply sends, including the receipt line. A Decisions item is in the side menu." width="720">
+</picture>
+</p>
 
 ## What works without the board
 
@@ -36,21 +88,21 @@ Native asks with their choices and brief, running lanes with their current step,
 
 ## Using the inbox
 
-- **Threads.** One thread holds one piece of work: a board card, or a lane when it has no card. A new message marks the thread unread again; opening it marks the whole thread read. Split into own thread moves one message out; Split lane moves all of one lane's messages. The original thread keeps a marker with Rejoin.
+- **Threads.** One thread holds one piece of work: a board card, or a lane when it has no card. A new message marks the thread unread again. Opening it marks the whole thread read. Split into own thread moves one message out. Split lane moves all of one lane's messages. The original thread keeps a marker with Rejoin.
 - **Group** switches between Task (threads, the default), Single messages, Project, Type and Status.
-- **Side menu.** Inbox, Unread and the Question, Review request, Blocker and FYI rows each show a count. Archived, Projects, Decisions (when rules are on) and Settings follow. Under 800 px an Inbox menu button opens the same menu as a sheet.
+- **Side menu.** Inbox, Unread and the Question, Review request, Blocker and FYI rows each show a count. Archived, Projects, Decisions (when rules are on) and Settings follow.
 - **Top bar.** Quick filters: All, Needs you, Files & PRs, Tasks, Running, then projects. Every count comes from the same filter that draws the list. Settings > Top bar switches to a needs-you strip.
-- **Reading and replying.** The question, its choices and the reply box come first; context and the sender details follow. Picking a choice writes it into the box, and the box is exactly what is sent. Mark unread with U.
-- **Archive and skip.** Archive hides a thread from every Inbox count without deleting it (button, row action or E); a new message brings it back unread. Skip hides a question from Needs you until it changes and offers Undo.
+- **Reading and replying.** The question and its choices come first. Context and the sender details follow, and the reply box stays at the bottom. Picking a choice writes it into the box, and the box is exactly what is sent. Mark unread with U.
+- **Archive and skip.** Archive hides a thread from every Inbox count without deleting it (button, row action or E). A new message brings it back unread. Skip hides a question from Needs you until it changes and offers Undo.
 - **Bulk edit.** x toggles a row, Shift+click selects a range, Esc clears. The bar offers Archive, Mark read, Mark unread, Skip and Move to Inbox, with one Undo toast per action.
 - **Action buttons.** Settings > Action buttons: Text only, Icons and text, or Icons only. Narrow panels always use icons with tooltips.
 - **Shortcuts.** / search, ? help, J/K and Enter to open, Esc to return, R reply, number keys to choose, Command+Enter to send. They are scoped to the panel.
 
-Focus is the default layout; Settings > Layout > Split keeps the thread next to the list where space permits.
+Focus is the default layout. Settings > Layout > Split keeps the thread next to the list where space permits.
 
 ## Privacy
 
-A reply is sent to your agent as a message that starts `Answer <lane> (<id>): <your reply>`. Settings shows exactly what is sent. Never put passwords or keys in a reply. The runtime keeps state per project, including up to 200 replies; drafts are in memory only and are lost on reload.
+A reply is sent to your agent as a message that starts `Answer <lane> (<id>): <your reply>`. Settings shows exactly what is sent. Never put passwords or keys in a reply. The runtime keeps state per project, including up to 200 replies. Drafts are in memory only and are lost on reload.
 
 ## Upgrade
 
@@ -58,18 +110,18 @@ Copy the new `mito-home.json` and `mito-home.mjs` over the old ones, together. S
 
 ## Remove
 
-Delete both files from the folder you installed to. State stays in `.empryo/cells-state.json` and is harmless; delete the `mito-home` entry there to clear it.
+Delete both files from the folder you installed to. State stays in `.empryo/cells-state.json` and is harmless. Delete the `mito-home` entry there to clear it.
 
 ## Known limits
 
 - History and read marks are per project.
 - Drafts are lost on reload.
 - On first upgrade, an old archive or skip may still hide a changed question if the old and new choices join to the same slash-separated text, such as `A/B` and `C` versus `A` and `B/C`. Check Archived or the full Inbox for these questions.
-- The panel needs Mito's lane data; it cannot read other chats.
+- The panel needs Mito's lane data. It cannot read other chats.
 
 ## Develop
 
-`src/` holds the modules (`home.mjs` wires state and data; `ui/` holds the views; `actions.mjs`, `keyboard.mjs`, `threads.mjs`, `messages.mjs` and `storage.mjs` hold behavior); `mito-home.mjs` is generated from them and is the only file users copy.
+`src/` holds the modules (`home.mjs` wires state and data; `ui/` holds the views; `actions.mjs`, `keyboard.mjs`, `threads.mjs`, `messages.mjs` and `storage.mjs` hold behavior). `mito-home.mjs` is generated from them and is the only file users copy.
 
 | Command | Does |
 |---|---|
@@ -78,13 +130,14 @@ Delete both files from the folder you installed to. State stays in `.empryo/cell
 | `sh test/run.sh` | full suite in headless Chrome (needs Node and Google Chrome; set `CHROME` for another path) |
 | `sh test/run.sh clean` | clean-install test with a mocked host: no cards, no saved state, defaults only. It does not load the Morph in Empryo or prove variable delivery. |
 | `npm run format` | formats `src/` and `scripts/` with prettier |
+| `npm run docs:images` | captures the README screenshots into `docs/images/` (headless, sample data, Lucide icons and Geist from `node_modules`) |
 | `npm run check` | manifest size, documentation and install checks |
 
-Run one case with `sh test/run.sh F14`. The first run fetches Preact into `test/vendor/`; that folder is not committed. `test/capture.html` draws sample data with the full theme for screenshots: open it headless with `?v=inbox|reader|archived|menu|bulk` and `&w=321` for a narrow panel.
+Run one case with `sh test/run.sh F14`. The first run fetches Preact into `test/vendor/`. That folder is not committed.
 
 ## Design
 
-Geist typography, materials, search and button states on Empryo's controls, with theme tokens for all colors. Labels use 12/16 and 13/16, copy and buttons 14/20, headings 16/24 and 20/26. Spacing uses a 4 px base; base surfaces use a 6 px radius, floating menus 12 px. Container queries follow the side panel, not the window.
+Geist typography, materials, search and button states on Empryo's controls, with theme tokens for all colors. Labels use 12/16 and 13/16, copy and buttons 14/20, headings 16/24 and 20/26. Spacing uses a 4 px base. Base surfaces use a 6 px radius and floating menus 12 px. Container queries follow the side panel, not the window.
 
 ## License
 
