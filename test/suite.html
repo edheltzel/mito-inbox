@@ -6,6 +6,8 @@ import { h, render } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import { v14, v15, v16 } from "./fixtures/states.mjs";
+import manifest from "../mito-home.json" with { type: "json" };
+const findCss = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = findCss(v); if (r) return r; } } return ""; };
 const icon = (n) => h("i", { "data-icon": n });
 const P = new URLSearchParams(location.search);
 const now = Date.now(), m = 60000, iso = (t) => new Date(t).toISOString();
@@ -1535,6 +1537,52 @@ const S = {
     app.style.width = "345px";
     try { await click(".nav", "Inbox"); await click(".navBtn"); bad.push(...audit("narrow menu")); } finally { app.style.width = ""; }
     return { ok: bad.length === 0, detail: JSON.stringify([...new Set(bad)].slice(0, 8)) };
+  },
+  async S01() {
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try {
+      boot({ lanes: [
+        lane({ tabId: "SA", label: "App ask", checkout: "/r/App", phase: "waiting", ask: { askId: "s1", question: "App?", options: ["A", "B"] } }),
+        lane({ tabId: "SB", label: "Mito run", checkout: "/r/Mito", phase: "running" }),
+        lane({ tabId: "SC", label: "Docs ask", checkout: "/r/Docs", phase: "waiting", ask: { askId: "s3", question: "Docs?" } }),
+      ] });
+      await wait();
+      await click(".navBtn");
+      const buttons = [...document.querySelectorAll(".navSheet button")].filter((b) => b.getClientRects().length);
+      const lefts = buttons.map((b) => Math.round(b.getBoundingClientRect().left));
+      const rights = buttons.map((b) => Math.round(b.getBoundingClientRect().right));
+      const counts = [...document.querySelectorAll(".navSheet button .count")].map((c) => Math.round(c.getBoundingClientRect().right));
+      const spread = (a) => Math.max(...a) - Math.min(...a);
+      const names = buttons.map((b) => b.textContent.trim().slice(0, 10));
+      return { ok: buttons.length >= 8 && spread(lefts) <= 1 && spread(rights) <= 1 && spread(counts) <= 1, detail: JSON.stringify({ n: buttons.length, leftSpread: spread(lefts), rightSpread: spread(rights), countSpread: spread(counts), lefts, names }) };
+    } finally { app.style.width = ""; style.remove(); }
+  },
+  async S02() {
+    boot({ lanes: [
+      lane({ tabId: "PA", label: "App one", checkout: "/r/App", phase: "waiting", ask: { askId: "p1", question: "One?", options: ["A", "B"] } }),
+      lane({ tabId: "PB", label: "App two", checkout: "/r/App", phase: "running" }),
+      lane({ tabId: "PC", label: "App three", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+      lane({ tabId: "PD", label: "Mito one", checkout: "/r/Mito", phase: "running" }),
+    ] });
+    await wait();
+    await click(".projectHeader");
+    const chips = Object.fromEntries([...document.querySelectorAll('.quick [data-filter^="place:"]')].map((c) => [c.textContent.replace(/\d+$/, "").trim(), Number(c.querySelector(".n").textContent)]));
+    const side = Object.fromEntries([...document.querySelectorAll(".projectList button")].filter((b) => b.querySelector(".count")).map((b) => [b.textContent.replace(/\d+$/, "").trim(), Number(b.querySelector(".count").textContent)]));
+    const same = Object.keys(chips).length === 2 && Object.entries(chips).every(([k, v]) => side[k] === v);
+    return { ok: same, detail: JSON.stringify({ chips, side }) };
+  },
+  async S03() {
+    boot({ lanes: [lane({ tabId: "FR", label: "Ring lane", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    await click(".mail.thread");
+    const home = document.querySelector(".home");
+    const focused = document.activeElement === home;
+    const style = getComputedStyle(home);
+    return { ok: focused && style.outlineStyle === "none", detail: JSON.stringify({ focused, outline: style.outlineStyle, width: style.outlineWidth }) };
   },
 };
 (async () => {
