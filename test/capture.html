@@ -1,53 +1,75 @@
 <!doctype html><html><head><meta charset="utf-8">
 <script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
-<style>:root{--background:#0a0a0a;--surface-strong:#111;--foreground:#ededed;--primary-foreground:#0a0a0a;--ok:#63c174}body{margin:0;background:#0a0a0a;color:#ededed;overflow:hidden}#app{padding:8px 12px}.g{display:inline-block;width:14px;text-align:center;font-style:normal}</style>
+<style>
+@font-face{font-family:Geist;font-weight:400;src:url(../node_modules/geist/dist/fonts/geist-sans/Geist-Regular.woff2)}
+@font-face{font-family:Geist;font-weight:500;src:url(../node_modules/geist/dist/fonts/geist-sans/Geist-Medium.woff2)}
+@font-face{font-family:Geist;font-weight:600;src:url(../node_modules/geist/dist/fonts/geist-sans/Geist-SemiBold.woff2)}
+@font-face{font-family:Geist;font-weight:700;src:url(../node_modules/geist/dist/fonts/geist-sans/Geist-Bold.woff2)}
+:root{--background:#0a0a0a;--surface-strong:#111;--foreground:#ededed;--primary-foreground:#0a0a0a;--ok:#63c174;color-scheme:dark}
+:root.light{--background:#ffffff;--surface-strong:#fafafa;--foreground:#171717;--primary-foreground:#ffffff;--ok:#297a3a;color-scheme:light}
+body{margin:0;background:var(--background);color:var(--foreground);overflow:hidden}#app{padding:8px 12px}
+.g{display:inline-block;width:14px;text-align:center;font-style:normal}
+</style>
 <style id="css"></style></head><body><div id="app"></div>
 <script type="module">
 import { h, render } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import J from "../mito-home.json" with { type: "json" };
+const P = new URLSearchParams(location.search);
+const view = P.get("v") || "list";
+const light = P.get("theme") === "light";
+if (P.get("reveal")) { const s = document.createElement("style"); s.textContent = ".home .rowAct{opacity:1!important;pointer-events:auto!important}"; document.head.appendChild(s); }
+const mito = P.get("mode") === "mito";
+const width = Number(P.get("w")) || 0;
+if (light) document.documentElement.classList.add("light");
+if (width) document.getElementById("app").style.width = width + "px";
 const find = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = find(v); if (r) return r; } } return ""; };
 document.getElementById("css").textContent = find(J);
-const glyph = { archive: "▣", inbox: "⇩", menu: "☰", "chevron-down": "▾", "chevron-right": "▸", x: "✕", "undo-2": "↶", search: "⌕", send: "➤", "arrow-left": "←", mail: "✉", ellipsis: "⋯", reply: "↩", "square-pen": "✎", bot: "◈", diamond: "◆", "sliders-horizontal": "≡", keyboard: "⌨", "list-filter": "☷", layers: "▤", "arrow-down-wide-narrow": "⇅", pin: "⌖", "refresh-cw": "⟳" };
-const icon = (n) => h("i", { className: "g" }, glyph[n] || "•");
-const P = new URLSearchParams(location.search);
-const view = P.get("v") || "inbox", width = Number(P.get("w")) || 0;
-if (width) document.getElementById("app").style.width = width + "px";
-const now = Date.now(), m = 60000;
-const T = { foreground: "#ededed", background: "#0a0a0a", muted: "#8f8f8f", mutedBackground: "#161616", border: "#2a2a2a", ring: "#52a8ff", primary: "#ededed", warning: "#ffb224", destructive: "#ff6166" };
-const wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+const get = (url) => new Promise((res) => { const x = new XMLHttpRequest(); x.open("GET", url); x.onload = () => res(x.status === 0 || x.status === 200 ? x.responseText : ""); x.onerror = () => res(""); x.send(); });
+const names = JSON.parse(await get("./icon-names.json"));
+const svgs = {};
+await Promise.all(names.map(async (n) => { const t = await get("../node_modules/lucide-static/icons/" + n + ".svg"); if (t) svgs[n] = t.replace(/^[\s\S]*?<svg[^>]*>/, "").replace(/<\/svg>[\s\S]*$/, ""); }));
+const icon = (n) => svgs[n] ? h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", dangerouslySetInnerHTML: { __html: svgs[n] } }) : h("i", { className: "g" }, "\u2022");
+const now = Date.now(), m = 60000, hr = 60 * m;
+const T = light
+  ? { foreground: "#171717", background: "#ffffff", muted: "#6b6b6b", mutedBackground: "#f4f4f5", border: "#e4e4e7", ring: "#0068d6", primary: "#171717", warning: "#a35200", destructive: "#e5484d" }
+  : { foreground: "#ededed", background: "#0a0a0a", muted: "#8f8f8f", mutedBackground: "#161616", border: "#2a2a2a", ring: "#52a8ff", primary: "#ededed", warning: "#ffb224", destructive: "#ff6166" };
+const wait = (ms = 140) => new Promise((r) => setTimeout(r, ms));
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
 const lanes = [
-  lane({ tabId: "L1", label: "Store review fixes", checkout: "/r/Ambient Music", phase: "waiting", lastActivityAt: now - 4 * m, observedModelId: "openai/gpt-5.2-codex", ask: { askId: "a1", question: "All 7 review items are fixed and the build passes. Publish the fixes to the Raycast Store now, or hold for one more test pass?", options: ["Publish now", "Hold for a test pass"], brief: { context: ["Fixed icon contrast, metadata and screenshots. PR #31 has the diff."], recommend: { label: "Publish now" } } } }),
-  lane({ tabId: "L2", label: "Hook tests", checkout: "/r/Recall", phase: "waiting", lastActivityAt: now - 41 * m, ask: { askId: "a2", question: "Review changes? PR #142 is ready.", options: ["Approve", "Hold"] } }),
-  lane({ tabId: "L3", label: "Brighten status labels", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 60 * m }),
-  lane({ tabId: "L4", label: "Threaded inbox", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 2 * 60 * m }),
-  lane({ tabId: "L5", label: "Release notes", checkout: "/r/edheltzel.codes", phase: "running", lastActivityAt: now - 3 * 60 * m }),
+  lane({ tabId: "L1", label: "Checkout redesign", checkout: "/work/Acme Web", phase: "waiting", lastActivityAt: now - 6 * m, observedModelId: "openai/gpt-5.2-codex", pulls: [{ number: 482, title: "New checkout flow", state: "open" }], ask: { askId: "a1", question: "Ship the new checkout to 10% of users now, or wait for the full load test?", options: ["Ship to 10%", "Wait for the load test"], brief: { context: ["The load test finished. The 95th percentile is 180 ms. PR #482 has the diff and the rollout plan."], recommend: { label: "Ship to 10%", why: "The error rate matched the old checkout in staging." } } } }),
+  lane({ tabId: "L2", label: "Invoice export", checkout: "/work/Billing API", phase: "waiting", lastActivityAt: now - 38 * m, ask: { askId: "a2", question: "Review changes? The CSV export now streams large invoices.", options: ["Approve", "Request changes"] } }),
+  lane({ tabId: "L3", label: "Push certificate", checkout: "/work/Mobile App", phase: "waiting", lastActivityAt: now - 3 * hr, ask: { askId: "a3", question: "Permission needed to rotate the push certificate." } }),
+  lane({ tabId: "L4", label: "Search index rebuild", checkout: "/work/Docs Site", phase: "running", lastActivityAt: now - 2 * m, todoNow: { text: "Reindexing 4,200 pages" } }),
+  lane({ tabId: "L5", label: "Flaky login test", checkout: "/work/Acme Web", phase: "running", lastActivityAt: now - 9 * m, todoNow: { text: "Running the auth suite" } }),
+  lane({ tabId: "L6", label: "Dependency audit", checkout: "/work/Mobile App", phase: "running", lastActivityAt: now - 52 * m, todoNow: { text: "Checking 38 packages" } }),
 ];
-const cards = [{ id: "C2", title: "Hook tests", laneTabId: "L2", checkout: "/r/Recall", column: "doing", updatedAt: now - 41 * m, note: "PR #142" }];
-const data = { lanes: { lanes, projects: [], closed: [] }, board: { cards }, status: { tabId: "lead", enabled: true } };
+const closed = [lane({ tabId: "L7", label: "Release notes 3.2", checkout: "/work/Docs Site", phase: "idle", group: "done", outcome: { kind: "done", at: now - 90 * m, line: "Release notes published" }, lastActivityAt: now - 90 * m })];
+const data = { lanes: { lanes, projects: [], closed }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
 let state = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
 const Home = mod({ h, hooks, icon, tokens: T });
-const hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
+const hot = { data: { inbox: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
 let tick = () => {};
 function App() {
   const [, setTick] = hooks.useState(0);
   tick = () => setTick((n) => n + 1);
   const setState = async ({ set }) => { state = { ...state, ...set }; tick(); return true; };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/Mito" }), hot }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: P.get("mode") === "native" ? {} : { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" }, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
 }
-const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); };
+const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); return !!n; };
 render(h(App), document.getElementById("app"));
-await wait(300);
-if (view === "inbox") await click('.quick [data-filter="review"]');
-if (view === "reader") await click(".mail.thread", "Store review fixes");
-if (view === "archived") { await click(".rowAct", "Archive"); await click(".nav", "Archived"); }
-if (view === "menu") await click(".navBtn");
-if (view === "bulk") {
-  if (P.get("a")) { state = { ...state, actions: P.get("a") }; tick(); await wait(); }
-  for (const n of [...document.querySelectorAll(".threadRow .pick")].slice(0, 3)) { n.click(); await wait(); }
-}
-document.body.dataset.ready = "1";
+await wait(400);
+const checks = {};
+if (view === "chips") { await click('.quick [data-filter="review"]'); checks.scope = !!document.querySelector(".scope"); }
+if (view === "reader") { await click(".mail.thread", "Checkout redesign"); const q = document.querySelector(".reader .question"), c = document.querySelector(".reader .ctx"); checks.questionFirst = !!q && !!c && !!(q.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); checks.details = /^Details/.test((document.querySelector(".reader details summary")?.textContent || "").trim()); checks.reply = !!document.querySelector(".reader .reply textarea"); }
+if (view === "archived") { for (const label of ["Dependency audit", "Release notes 3.2"]) { const row = [...document.querySelectorAll(".threadRow")].find((r) => r.textContent.includes(label)); row?.querySelector(".rowAct")?.click(); await wait(); } await click(".nav", "Archived"); checks.rows = document.querySelectorAll(".mail.thread").length; checks.moves = [...document.querySelectorAll(".rowAct")].filter((b) => /Move to Inbox/.test(b.textContent)).length; }
+if (view === "bulk") { for (const n of [...document.querySelectorAll(".threadRow .pick")].slice(0, 3)) { n.click(); await wait(); } checks.bar = document.querySelector(".bulk .cnt")?.textContent; }
+if (view === "settings") { await click(".nav", "Settings"); checks.legend = [...document.querySelectorAll(".prefs legend")].map((l) => l.textContent).join("|"); }
+if (view === "menu") { await click(".navBtn"); checks.sheet = !!document.querySelector(".navSheet"); }
+checks.rows ??= document.querySelectorAll(".mail.thread").length;
+checks.overflowX = document.documentElement.scrollWidth > innerWidth + 1;
+checks.icons = Object.keys(svgs).length;
+document.body.dataset.check = JSON.stringify(checks);
 </script></body></html>

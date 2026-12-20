@@ -12,10 +12,13 @@
     "test:clean": "sh test/run.sh clean",
     "install:morph": "node scripts/install.mjs",
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
-    "format": "prettier --write src scripts"
+    "format": "prettier --write src scripts",
+    "docs:images": "node scripts/capture-docs.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
+    "geist": "1.10.0",
+    "lucide-static": "1.94.0",
     "prettier": "3.10.3"
   }
 }
