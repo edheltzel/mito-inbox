@@ -1,6 +1,6 @@
 {
   "name": "mito-inbox",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Mito Inbox: an Empryo Morph for reading, filtering and answering agent messages.",
   "license": "MIT",

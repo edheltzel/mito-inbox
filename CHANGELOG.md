@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.1
+
+README screenshots and four UI fixes.
+
+- The README has a hero image, a gallery and images beside their sections, in dark and light (`docs/images/`, rebuilt with `npm run docs:images`).
+- Narrow sheet: every row now shares one left and right edge, and counts sit in one column.
+- Project counts in the side menu use the same count as the quick-filter chips.
+- The Projects chevron matches the open state in the narrow sheet and in `aria-expanded`.
+- The Details line in an open thread stays pinned above the reply box at every width.
+- The focusable panel root no longer draws an outline.
+- Tests: an accessible-name audit, and screenshot checks for overlap, clipped text and contrast.
+
 ## 2.0.0
 
 Reusable by other people.
