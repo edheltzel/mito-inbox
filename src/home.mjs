@@ -1227,11 +1227,14 @@ export default ({ h, hooks, icon, tokens }) =>
     const activeProjects = stats.filter(
       (p) => p.attention || p.unread || places.includes(p.name),
     );
+    const placeOnly = { quick: "all", types: [], unread: false, states: [] };
     const projectButtons = projectButtonsImpl(() => ({
       activeProjects,
       button,
       cell,
       count,
+      countFor,
+      placeOnly,
       places,
       stats,
       text,
@@ -1470,7 +1473,6 @@ export default ({ h, hooks, icon, tokens }) =>
             null,
             id === "needs",
           );
-    const placeOnly = { quick: "all", types: [], unread: false, states: [] };
     const placePill = (key, pinned) =>
       filterChip(
         "place:" + key,

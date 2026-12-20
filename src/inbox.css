@@ -540,6 +540,7 @@
   z-index: 3;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 2px;
   padding: 6px;
   background: var(--background);
@@ -557,14 +558,21 @@
 .home .navSheet .twisty {
   display: none;
 }
+.home .navSheet .treeHead,
 .home .navSheet .tree,
-.home .navSheet .projectList {
+.home .navSheet .projectList,
+.home .navSheet .footNav {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  width: 100%;
 }
-.home .navSheet .footNav {
+.home .navSheet .treeHead {
   flex-direction: row;
-  flex-wrap: wrap;
+}
+.home:focus,
+.home:focus-visible {
+  outline: none;
 }
 @container (max-width:799px) {
   .home .layout > nav {

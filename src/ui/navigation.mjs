@@ -36,7 +36,7 @@ export function narrowTopImpl(ctx) {
 }
 
 export function projectButtonsImpl(ctx) {
-  const { activeProjects, button, cell, count, places, stats, text, toggle } = ctx();
+  const { activeProjects, button, cell, count, countFor, placeOnly, places, stats, text, toggle } = ctx();
   return (cell.state.all_projects ? stats : activeProjects).map((p) =>
     button(
       {
@@ -45,11 +45,7 @@ export function projectButtonsImpl(ctx) {
         onClick: () => toggle("places", p.name),
       },
       text(p.label),
-      count(
-        p.unread || p.total,
-        p.unread ? "Unseen messages in this project" : "Total project items, none unseen",
-        p.unread > 0,
-      ),
+      count(countFor({ ...placeOnly, places: [p.name] }), "Threads in this project"),
     ),
   );
 }
