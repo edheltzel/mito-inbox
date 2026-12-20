@@ -11,7 +11,13 @@ mkdirSync(out, { recursive: true });
 const wide = [1280, 800];
 const narrow = [345, 760];
 const shots = [
-  { name: "hero", query: "v=list", size: wide, expect: (c) => c.rows >= 6 },
+  {
+    name: "hero",
+    query: "v=list",
+    size: wide,
+    expect: (c) =>
+      c.rows >= 6 && c.chips.Tasks === 3 && /Mito working · cache \d+m/.test(c.health),
+  },
   { name: "filters", query: "v=chips", size: wide, expect: (c) => c.scope === true },
   {
     name: "reader",
@@ -53,7 +59,11 @@ const shots = [
     name: "narrow-menu",
     query: "v=menu&w=321",
     size: narrow,
-    expect: (c) => c.sheet === true,
+    expect: (c) =>
+      c.sheet === true &&
+      c.sheetLeftSpread <= 1 &&
+      c.sheetRightSpread <= 1 &&
+      c.projectCountsMatch === true,
   },
 ];
 

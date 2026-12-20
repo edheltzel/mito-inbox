@@ -46,7 +46,12 @@ const lanes = [
   lane({ tabId: "L6", label: "Dependency audit", checkout: "/work/Mobile App", phase: "running", lastActivityAt: now - 52 * m, todoNow: { text: "Checking 38 packages" } }),
 ];
 const closed = [lane({ tabId: "L7", label: "Release notes 3.2", checkout: "/work/Docs Site", phase: "idle", group: "done", outcome: { kind: "done", at: now - 90 * m, line: "Release notes published" }, lastActivityAt: now - 90 * m })];
-const data = { lanes: { lanes, projects: [], closed }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
+const cards = [
+  { id: "T1", title: "Checkout redesign", laneTabId: "L1", checkout: "/work/Acme Web", column: "doing", updatedAt: now - 6 * m, note: "" },
+  { id: "T2", title: "Invoice export", laneTabId: "L2", checkout: "/work/Billing API", column: "doing", updatedAt: now - 38 * m, note: "" },
+  { id: "T3", title: "Search index rebuild", laneTabId: "L4", checkout: "/work/Docs Site", column: "doing", updatedAt: now - 2 * m, note: "" },
+];
+const data = { lanes: { lanes, projects: [], closed }, board: { cards }, status: { tabId: "lead", enabled: true, cache: { warm: true, expiresAt: now + 58 * m, ttlMs: 60 * m } } };
 let state = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
 const Home = mod({ h, hooks, icon, tokens: T });
@@ -56,7 +61,7 @@ function App() {
   const [, setTick] = hooks.useState(0);
   tick = () => setTick((n) => n + 1);
   const setState = async ({ set }) => { state = { ...state, ...set }; tick(); return true; };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [{ text: "lead", fields: { working: "true" } }], sessions: [] } }, setState, open: () => {} });
 }
 const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); return !!n; };
 render(h(App), document.getElementById("app"));
@@ -67,8 +72,18 @@ if (view === "reader") { await click(".mail.thread", "Checkout redesign"); const
 if (view === "archived") { for (const label of ["Dependency audit", "Release notes 3.2"]) { const row = [...document.querySelectorAll(".threadRow")].find((r) => r.textContent.includes(label)); row?.querySelector(".rowAct")?.click(); await wait(); } await click(".nav", "Archived"); checks.rows = document.querySelectorAll(".mail.thread").length; checks.moves = [...document.querySelectorAll(".rowAct")].filter((b) => /Move to Inbox/.test(b.textContent)).length; }
 if (view === "bulk") { for (const n of [...document.querySelectorAll(".threadRow .pick")].slice(0, 3)) { n.click(); await wait(); } checks.bar = document.querySelector(".bulk .cnt")?.textContent; }
 if (view === "settings") { await click(".nav", "Settings"); checks.legend = [...document.querySelectorAll(".prefs legend")].map((l) => l.textContent).join("|"); }
-if (view === "menu") { await click(".navBtn"); checks.sheet = !!document.querySelector(".navSheet"); }
+if (view === "menu") { await click(".navBtn"); checks.sheet = !!document.querySelector(".navSheet");
+  const bs = [...document.querySelectorAll(".navSheet button")].filter((b) => b.getClientRects().length);
+  const edge = (f) => { const v = bs.map((b) => Math.round(b.getBoundingClientRect()[f])); return Math.max(...v) - Math.min(...v); };
+  checks.sheetLeftSpread = edge("left"); checks.sheetRightSpread = edge("right"); checks.sheetRows = bs.length;
+  const side = Object.fromEntries([...document.querySelectorAll(".navSheet .projectList button")].filter((b) => b.querySelector(".count")).map((b) => [b.textContent.replace(/\d+$/, "").trim(), Number(b.querySelector(".count")?.textContent)]));
+  const chipN = Object.fromEntries([...document.querySelectorAll('.quick [data-filter^="place:"]')].map((p) => [p.textContent.replace(/\d+$/, "").trim(), Number(p.querySelector(".n").textContent)]));
+  checks.projectCounts = JSON.stringify(side); checks.projectCountsMatch = Object.keys(side).length >= 3 && Object.entries(side).every(([k, v]) => chipN[k] === v);
+}
+document.activeElement?.blur?.();
 checks.rows ??= document.querySelectorAll(".mail.thread").length;
+checks.health = (document.querySelector(".health")?.textContent || "").replace(/\s+/g, " ").trim();
+checks.chips = Object.fromEntries([...document.querySelectorAll(".quick .pill")].map((p) => [p.textContent.replace(/\d+$/, "").trim(), Number(p.querySelector(".n")?.textContent)]));
 {
   const cv = document.createElement("canvas"); cv.width = cv.height = 1; const cx = cv.getContext("2d", { willReadFrequently: true });
   const rgba = (css) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = "#000"; cx.fillStyle = css; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
