@@ -38,6 +38,16 @@ const shots = [
     expect: (c) => /^3 selected/.test(c.bar || ""),
   },
   {
+    name: "narrow-reader",
+    query: "v=reader&w=321",
+    size: narrow,
+    expect: (c) =>
+      c.questionFirst === true &&
+      c.details === true &&
+      c.reply === true &&
+      c.detailsVisible === true,
+  },
+  {
     name: "settings",
     query: "v=settings",
     size: wide,

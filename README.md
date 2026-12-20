@@ -42,12 +42,16 @@ It works from Empryo's own lane data and asks, so nothing else is needed. An opt
 <img src="docs/images/narrow-list-light.png" alt="The narrow layout: an Inbox menu button, quick filter chips and the thread list." width="260">
 </picture>
 <picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-reader-dark.png">
+<img src="docs/images/narrow-reader-light.png" alt="The narrow layout with a thread open: the question and its choices at the top, the Details line pinned above the reply box." width="260">
+</picture>
+<picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-menu-dark.png">
 <img src="docs/images/narrow-menu-light.png" alt="The narrow layout with the Inbox menu open as a sheet: Unread, the four types, Archived, Projects and Settings." width="260">
 </picture>
 </p>
 
-Under 800 px the side menu becomes an **Inbox** button that opens it as a sheet.
+Under 800 px the side menu becomes an **Inbox** button that opens it as a sheet. The **Details** line stays pinned above the reply box.
 
 ## Install
 
