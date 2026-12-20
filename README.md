@@ -3,10 +3,8 @@
 An Empryo Morph that turns your agents' questions, running work and results into one inbox. Click **Mito Inbox** in the desktop title bar. Each piece of work is one thread, like an email conversation. Answer a question, check what is running, or archive what is done.
 
 <p align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-<img src="docs/images/hero-light.png" alt="The Mito Inbox: a side menu with unread and type counts, quick filter chips, and threads grouped under Needs you, Running and Updates." width="900">
-</picture>
+<img src="docs/images/hero-dark.png#gh-dark-mode-only" alt="The Mito Inbox: a side menu with unread and type counts, quick filter chips, and threads grouped under Needs you, Running and Updates." width="900">
+<img src="docs/images/hero-light.png#gh-light-mode-only" alt="The Mito Inbox: a side menu with unread and type counts, quick filter chips, and threads grouped under Needs you, Running and Updates." width="900">
 </p>
 
 It works from Empryo's own lane data and asks, so nothing else is needed. An optional "Mito mode" reads board-card notes, tracks delivery receipts and remembers rules. See [Configuration](docs/configuration.md) and [the board contract](docs/board-contract.md).
@@ -15,40 +13,26 @@ It works from Empryo's own lane data and asks, so nothing else is needed. An opt
 
 <table>
 <tr>
-<td width="50%"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
-<img src="docs/images/reader-light.png" alt="An open thread: the question and its two choices at the top, the context below, and the reply box fixed at the bottom." width="430">
-</picture><br><b>Question first.</b> The question and the choices lead. Context and sender details follow. The reply box stays at the bottom.</td>
-<td width="50%"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/filters-dark.png">
-<img src="docs/images/filters-light.png" alt="The Files and PRs filter is on. A line under the chips says the list shows threads with a pull request, diff or screenshot." width="430">
-</picture><br><b>Filters that explain themselves.</b> Every count matches what a click shows.</td>
+<td width="50%"><img src="docs/images/reader-dark.png#gh-dark-mode-only" alt="An open thread: the question and its two choices at the top, the context below, and the reply box fixed at the bottom." width="430">
+<img src="docs/images/reader-light.png#gh-light-mode-only" alt="An open thread: the question and its two choices at the top, the context below, and the reply box fixed at the bottom." width="430"><br><b>Question first.</b> The question and the choices lead. Context and sender details follow. The reply box stays at the bottom.</td>
+<td width="50%"><img src="docs/images/filters-dark.png#gh-dark-mode-only" alt="The Files and PRs filter is on. A line under the chips says the list shows threads with a pull request, diff or screenshot." width="430">
+<img src="docs/images/filters-light.png#gh-light-mode-only" alt="The Files and PRs filter is on. A line under the chips says the list shows threads with a pull request, diff or screenshot." width="430"><br><b>Filters that explain themselves.</b> Every count matches what a click shows.</td>
 </tr>
 <tr>
-<td width="50%"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/bulk-dark.png">
-<img src="docs/images/bulk-light.png" alt="Three threads are selected. A bar shows three selected with Archive, Mark read, Mark unread, Skip and Clear." width="430">
-</picture><br><b>Bulk edit.</b> Select rows, then archive, mark or skip them with one Undo.</td>
-<td width="50%"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/archived-dark.png">
-<img src="docs/images/archived-light.png" alt="The Archived view lists two threads. Each row has a Move to Inbox button." width="430">
-</picture><br><b>Archive.</b> Nothing is deleted. A new message brings a thread back.</td>
+<td width="50%"><img src="docs/images/bulk-dark.png#gh-dark-mode-only" alt="Three threads are selected. A bar shows three selected with Archive, Mark read, Mark unread, Skip and Clear." width="430">
+<img src="docs/images/bulk-light.png#gh-light-mode-only" alt="Three threads are selected. A bar shows three selected with Archive, Mark read, Mark unread, Skip and Clear." width="430"><br><b>Bulk edit.</b> Select rows, then archive, mark or skip them with one Undo.</td>
+<td width="50%"><img src="docs/images/archived-dark.png#gh-dark-mode-only" alt="The Archived view lists two threads. Each row has a Move to Inbox button." width="430">
+<img src="docs/images/archived-light.png#gh-light-mode-only" alt="The Archived view lists two threads. Each row has a Move to Inbox button." width="430"><br><b>Archive.</b> Nothing is deleted. A new message brings a thread back.</td>
 </tr>
 </table>
 
 <p align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-list-dark.png">
-<img src="docs/images/narrow-list-light.png" alt="The narrow layout: an Inbox menu button, quick filter chips and the thread list." width="260">
-</picture>
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-reader-dark.png">
-<img src="docs/images/narrow-reader-light.png" alt="The narrow layout with a thread open: the question and its choices at the top, the Details line pinned above the reply box." width="260">
-</picture>
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/narrow-menu-dark.png">
-<img src="docs/images/narrow-menu-light.png" alt="The narrow layout with the Inbox menu open as a sheet: Unread, the four types, Archived, Projects and Settings." width="260">
-</picture>
+<img src="docs/images/narrow-list-dark.png#gh-dark-mode-only" alt="The narrow layout: an Inbox menu button, quick filter chips and the thread list." width="260">
+<img src="docs/images/narrow-list-light.png#gh-light-mode-only" alt="The narrow layout: an Inbox menu button, quick filter chips and the thread list." width="260">
+<img src="docs/images/narrow-reader-dark.png#gh-dark-mode-only" alt="The narrow layout with a thread open: the question and its choices at the top, the Details line pinned above the reply box." width="260">
+<img src="docs/images/narrow-reader-light.png#gh-light-mode-only" alt="The narrow layout with a thread open: the question and its choices at the top, the Details line pinned above the reply box." width="260">
+<img src="docs/images/narrow-menu-dark.png#gh-dark-mode-only" alt="The narrow layout with the Inbox menu open as a sheet: Unread, the four types, Archived, Projects and Settings." width="260">
+<img src="docs/images/narrow-menu-light.png#gh-light-mode-only" alt="The narrow layout with the Inbox menu open as a sheet: Unread, the four types, Archived, Projects and Settings." width="260">
 </p>
 
 Under 800 px the side menu becomes an **Inbox** button that opens it as a sheet. The **Details** line stays pinned above the reply box.
@@ -80,10 +64,8 @@ The desktop loads the bundle without a build. The CLI may show Off because the m
 Four variables, set once in Cells & Morphs and stored outside the file: `AGENT_NAME`, `BOARD_NOTES`, `RECEIPTS`, `RULES`. All board features are off by default. See [Configuration](docs/configuration.md).
 
 <p align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-mito-dark.png">
-<img src="docs/images/settings-mito-light.png" alt="The Settings page with Mito mode on: layout, top bar, action buttons, and what a reply sends, including the receipt line. A Decisions item is in the side menu." width="720">
-</picture>
+<img src="docs/images/settings-mito-dark.png#gh-dark-mode-only" alt="The Settings page with Mito mode on: layout, top bar, action buttons, and what a reply sends, including the receipt line. A Decisions item is in the side menu." width="720">
+<img src="docs/images/settings-mito-light.png#gh-light-mode-only" alt="The Settings page with Mito mode on: layout, top bar, action buttons, and what a reply sends, including the receipt line. A Decisions item is in the side menu." width="720">
 </p>
 
 ## What works without the board
