@@ -1584,6 +1584,48 @@ const S = {
     const style = getComputedStyle(home);
     return { ok: focused && style.outlineStyle === "none", detail: JSON.stringify({ focused, outline: style.outlineStyle, width: style.outlineWidth }) };
   },
+  async S04() {
+    const iconOf = (b) => b?.querySelector("i[data-icon]")?.dataset.icon;
+    const header = (root) => [...root.querySelectorAll("button")].find((b) => /^Projects/.test(b.textContent.trim()));
+    boot({ lanes: [lane({ tabId: "CH", label: "Chevron", checkout: "/r/App", phase: "running" }), lane({ tabId: "CI", label: "Second", checkout: "/r/Mito", phase: "running" })] });
+    await wait();
+    const rail = document.querySelector(".layout > nav");
+    const closed = [header(rail).getAttribute("aria-expanded"), iconOf(header(rail))];
+    header(rail).click(); await wait();
+    const open = [header(document.querySelector(".layout > nav")).getAttribute("aria-expanded"), iconOf(header(document.querySelector(".layout > nav")))];
+    state = { ...state, projects: false }; rerender(); await wait();
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try {
+      await click(".navBtn");
+      const sheet = document.querySelector(".navSheet");
+      const sh = [header(sheet).getAttribute("aria-expanded"), iconOf(header(sheet)), sheet.querySelectorAll(".projectList button").length > 1];
+      return { ok: closed.join() === "false,chevron-right" && open.join() === "true,chevron-down" && sh.join() === "true,chevron-down,true", detail: JSON.stringify({ closed, open, sh }) };
+    } finally { app.style.width = ""; }
+  },
+  async S05() {
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const app = document.getElementById("app");
+    const measure = async () => {
+      boot({ lanes: [lane({ tabId: "DT", label: "Details lane", checkout: "/r/App", phase: "waiting", observedModelId: "openai/gpt-5.2-codex", ask: { askId: "d1", question: "Ship the new checkout to ten percent of users now, or wait for the full load test to finish before any rollout?", options: ["Ship to 10%", "Wait for the load test", "Ship to 50%", "Hold"], brief: { context: ["The load test finished. The 95th percentile is 180 ms. The pull request has the diff and the rollout plan, and the error rate matched the old checkout in staging."], recommend: { label: "Ship to 10%", why: "The error rate matched the old checkout in staging." } } } })] });
+      await wait();
+      await click(".mail.thread");
+      const body = document.querySelector(".reader .body").getBoundingClientRect();
+      const sum = document.querySelector(".reader details summary").getBoundingClientRect();
+      const reply = document.querySelector(".reader .reply").getBoundingClientRect();
+      const scrolls = document.querySelector(".reader .body").scrollHeight > document.querySelector(".reader .body").clientHeight;
+      render(null, document.getElementById("app"));
+      return { scrolls, inside: sum.top >= body.top - 1 && sum.bottom <= body.bottom + 1, abovReply: sum.bottom <= reply.top + 1, body: [Math.round(body.top), Math.round(body.bottom)], sum: [Math.round(sum.top), Math.round(sum.bottom)] };
+    };
+    try {
+      const wide = await measure();
+      app.style.width = "345px";
+      const narrow = await measure();
+      return { ok: wide.scrolls && narrow.scrolls && wide.inside && narrow.inside && wide.abovReply && narrow.abovReply, detail: JSON.stringify({ wide, narrow }) };
+    } finally { app.style.width = ""; style.remove(); }
+  },
 };
 (async () => {
   const out = {};
