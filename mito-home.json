@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 3,
+  "runtime": 3,
+  "minRuntime": 3,
+  "version": "2.0.0",
+  "name": "Mito Inbox",
+  "description": "Read, filter and reply to project messages. Track active work and confirmed outcomes.",
+  "fallbackText": "Open Mito Inbox on Empryo desktop with Mito on.",
+  "vars": {
+    "AGENT_NAME": {
+      "label": "Agent name",
+      "hint": "What this inbox calls the lead agent you reply to.",
+      "default": "Mito"
+    },
+    "BOARD_NOTES": {
+      "label": "Read board notes",
+      "hint": "Understand Breadcrumb:, Question:, Choices:, Lane:, Notice: lines on board cards. Off uses only Empryo's own lane data.",
+      "options": [
+        "off",
+        "on"
+      ],
+      "default": "off"
+    },
+    "RECEIPTS": {
+      "label": "Track delivery receipts",
+      "hint": "Follow Delivered: and Failed: notes for replies. Needs a lead that writes them.",
+      "options": [
+        "off",
+        "on"
+      ],
+      "default": "off"
+    },
+    "RULES": {
+      "label": "Remembered rules",
+      "hint": "Offer Remember as a rule when replying, and a Decisions folder.",
+      "options": [
+        "off",
+        "on"
+      ],
+      "default": "off"
+    }
+  },
+  "requires": {
+    "surfaces": [
+      "desktop"
+    ]
+  },
+  "reads": [
+    "lanes",
+    "projects",
+    "board",
+    "git",
+    "sessions",
+    "bot.lanes",
+    "bot.board",
+    "bot.status",
+    "tabs",
+    "cache"
+  ],
+  "events": [
+    "lane.changed",
+    "needs.you",
+    "turn.done"
+  ],
+  "surface": {
+    "place": "side",
+    "chrome": "plain",
+    "board": "none",
+    "blocks": [
+      {
+        "kind": "view",
+        "module": "bundle:mito-home.mjs",
+        "css": ".home{container-type:inline-size;--line:color-mix(in srgb,var(--fg) 13%,transparent);--soft:color-mix(in srgb,var(--fg) 7%,transparent);--chosen:color-mix(in srgb,var(--fg) 11%,transparent);--dim:color-mix(in srgb,var(--fg) 35%,var(--quiet-text));--base:6px;--menu:12px;--hit:32px;color:var(--fg);font:400 14px/20px Geist,\"Geist Sans\",system-ui,sans-serif;font-variant-numeric:tabular-nums}\n.home *{box-sizing:border-box;min-width:0;letter-spacing:normal}.home button,.home label,.home input,.home textarea{font:inherit;color:inherit}.home button,.home label{display:flex;align-items:center;gap:8px;cursor:pointer;text-align:left;border:0;background:transparent;border-radius:var(--base);padding:0 8px;min-height:var(--hit)}.home button{font-weight:500}.home button:hover,.home label:hover{background:var(--soft)}.home button:is([aria-expanded=true],[aria-pressed=true],[aria-selected=true]),.home label:has(:checked){background:var(--chosen)}.home button:active,.home label:active{background:color-mix(in srgb,var(--fg) 18%,transparent)}.home :focus-visible{outline:2px solid var(--focus);outline-offset:-2px}.home button:disabled{opacity:.6;cursor:default}.home svg,.home input{width:16px;height:16px;flex:none}.home input{accent-color:var(--action);cursor:pointer}.home header,.home footer,.home .sender,.home .meta,.home .subject,.home .toolLine,.home .counters,.home .applied,.home .segments,.home .searchBox{display:flex;align-items:center;gap:8px}.home small,.home time,.home .count,.home .crumb,.home .meta,.home .chip{color:var(--dim);font-size:12px;line-height:16px}.home small{display:block}.home time,.home .count{margin-left:auto;flex:none;text-align:right}.home .cut,.home .chip,.home .health small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.home p{margin:8px 0;overflow-wrap:anywhere}.home h2,.home h3,.home legend{font-weight:600;letter-spacing:-.02em}.home h2{font-size:20px;line-height:26px;margin:0 0 16px}.home h3,.home legend{font-size:16px;line-height:24px;margin:8px 0}.home .segments{gap:0;border-bottom:1px solid var(--line);padding-bottom:4px}.home .segments button{flex:1;justify-content:center;position:relative;font-size:13px;line-height:16px;min-height:36px;gap:6px}.segments button+button:before{content:'';position:absolute;left:0;height:16px;border-left:1px solid var(--line)}.home .segments .count{margin:0;font:inherit;font-weight:600;color:var(--accent,var(--dim))}\n.layout{display:grid;grid-template-columns:244px minmax(0,1fr);gap:12px;height:clamp(448px,calc(100vh - 396px),1100px);padding-top:8px}.layout>*{min-height:0}.home nav,.home .threads,.home .body{overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}.home nav{display:flex;flex-direction:column;gap:4px}.home nav button{width:100%;min-height:36px;font:400 14px/20px Geist,system-ui,sans-serif}.home nav button[aria-pressed=true]{font-weight:500}.home .inbox .badge{font-size:14px;font-weight:700;color:var(--review);background:color-mix(in srgb,var(--review) 13%,var(--background))}\n.home .badge{font-size:13px;font-weight:600;line-height:20px;min-width:22px;text-align:center;border-radius:999px;padding:0 6px;color:var(--fg);background:var(--chosen)}.home .projectList{overflow:auto;min-height:36px;margin-top:8px}.home .projectHeader{font-size:12px;font-weight:500;color:var(--dim)}.home nav>.nav:has(+.health){margin-top:auto;border-radius:0;border-top:1px solid var(--line);flex:none}.home .health{display:flex;align-items:center;gap:8px;padding:0 8px 8px;font-size:12px;line-height:16px;white-space:nowrap;color:var(--dim);flex:none}.health i{flex:0 0 6px;height:6px;margin:0 5px;border-radius:50%;background:var(--quiet-text)}.health .working{background:var(--fyi)}.health .offline{background:var(--warn-ink)}.home .health>div{display:flex;gap:3px}.health span{flex:none}.home .health button{padding:0}\n.home .threads,.home .reader{background:color-mix(in oklab,var(--surface) 82%,transparent);border-radius:var(--base);padding:0 12px;container-type:inline-size}.reader>header{height:44px;font-size:16px;font-weight:600;letter-spacing:-.02em}.home header button{font-size:13px;min-width:var(--hit);justify-content:center}.home .bar{position:relative;margin:12px 0}.home .toolLine{gap:6px}.home .toolLine button,.home .applied button{justify-content:center;gap:4px;font-size:13px;line-height:16px;min-width:var(--hit);white-space:nowrap}.home .toolLine button{box-shadow:inset 0 0 0 1px var(--line)}.home .toolLine svg{width:14px;height:14px}.home .searchBox{height:var(--hit);flex:1;gap:8px;padding:0 8px;background:var(--well,var(--wash));box-shadow:inset 0 0 0 1px var(--edge);border-radius:var(--base)}.home .searchBox:hover{box-shadow:inset 0 0 0 1px var(--quiet-text)}.home .searchBox:focus-within,.home .draft:focus-within{outline:2px solid var(--focus);outline-offset:1px}.home .searchBox input{cursor:text;outline:none;flex:1;height:100%;background:none;border:0;font-size:14px;padding:0}.home .searchBox input::-webkit-search-cancel-button{display:none}.home .searchBox button{padding:0;box-shadow:none}.home input::placeholder,.home textarea::placeholder{color:var(--dim)}.home kbd{font:inherit;font-size:12px;line-height:18px;color:var(--dim);padding:0 5px;box-shadow:inset 0 0 0 1px var(--line);border-radius:4px}.home .applied{margin-top:8px;gap:4px;flex-wrap:wrap}.home .applied button{max-width:100%;background:var(--soft);font-size:12px}.home .applied button:hover{background:var(--chosen)}.home .sheet{padding:8px;max-height:300px;overflow:auto;background:var(--background);color:var(--fg);border-radius:var(--menu);box-shadow:var(--shadow-3,0 8px 24px #0002),inset 0 0 0 1px var(--edge);font-size:14px;position:relative;z-index:2}.home .bar .sheet{position:absolute;top:calc(var(--hit) + 6px);right:0;width:min(100%,320px);max-height:min(440px,52vh)}.home .bar .actions,.home .bar .sort{width:min(200px,100%)}.home .sheet button{width:100%}.home .help header,.home .help>div{display:flex;justify-content:space-between;align-items:center;padding:4px 8px}.home .help header button{width:auto}.home .checks{display:grid;grid-template-columns:1fr 1fr;gap:8px}.home fieldset{border:0;margin:0;padding:0}.home .checks legend{font-size:12px;line-height:16px;color:var(--dim);padding-left:8px}.home .checks label{font-size:13px;overflow-wrap:anywhere}.checks fieldset:nth-child(2){grid-row:1/3;grid-column:2}.home .checks>button{grid-column:1/-1;justify-content:center;background:var(--chosen)}\n.home .threads .sectionTitle,.home .heading{font:500 12px/16px Geist,system-ui,sans-serif;color:var(--dim);margin:4px 0 0;padding:12px 8px 4px;border-top:1px solid var(--line);width:100%;border-radius:0}.home .heading{padding-bottom:12px}.heading .count{margin:0}.heading svg{margin-left:auto}.home .mail{display:block;width:100%;padding:10px 8px;font-weight:400;border-radius:0;--kind:var(--fyi)}.home .mail+.mail{border-top:1px solid var(--line);border-radius:0}.home .mail[data-type=Blocker]{--kind:var(--blocker)}.home .mail[data-type=Question]{--kind:var(--question)}.home .mail[data-type=Review]{--kind:var(--review)}.mail .subject{font-size:13px;line-height:16px}.mail.unread .subject .cut{font-weight:600}.mail i{width:6px;height:6px;flex:none;border-radius:50%}.mail.unread i{background:var(--review)}.home .mail .meta{margin:4px 0 0 14px;gap:6px}.home .type{padding:1px 6px;line-height:16px;border-radius:4px;flex:none;font-weight:500;color:var(--kind);background:color-mix(in srgb,var(--kind) 13%,var(--background))}.threads>p,.home .prefs{padding:12px;color:var(--dim)}.home .prefs fieldset label{gap:12px;padding:12px}.home .prefs b{color:var(--fg)}\n.home .reader{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow-wrap:anywhere}.reader>header{border-bottom:1px solid var(--line)}.reader>header button:first-child{margin-right:auto;white-space:nowrap}.home .reader .body,.home .reader .reply{width:100%;max-width:760px;margin:0 auto}.home .body{padding:20px 8px}.home .sender{color:var(--dim);font-size:13px}.sender b{color:var(--fg)}.sender>svg{width:20px;height:20px}.home .crumb{margin:8px 0 16px}.home .question{outline:1px solid var(--edge);border-radius:var(--menu);padding:12px 16px 4px;margin:16px 2px;background:var(--soft)}.home .question:focus-within{outline-color:var(--focus)}.question header,.question footer,.reply footer,.counters{flex-wrap:wrap}.question header{font-size:12px;line-height:16px;color:var(--dim);font-weight:500}.question header span:first-child{margin-left:auto}.question p{font-size:13px;color:var(--dim)}.home .question label{min-height:40px;font-weight:400;flex-wrap:wrap}.question label:focus-within{outline:2px solid var(--focus)}.home .chip,.home .recommend,.home .answered{font-size:12px;font-family:inherit;font-weight:500;line-height:16px;border-radius:4px;background:var(--soft);padding:2px 6px}.home .answered{color:color-mix(in srgb,var(--good) 55%,var(--fg))}.home .question footer{border-top:1px solid var(--line);margin-top:8px;padding:4px 0;gap:4px}.question footer small{margin-left:auto}.home .question footer button{font-size:13px}.attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:8px}.home .attachments button{padding:12px;background:var(--soft)}.attachments button>span{flex:1}.attachments .cut{display:block}.home .reply{border-top:1px solid var(--line);padding:12px 8px;max-height:42vh;overflow:auto}.home .draft{padding:8px;box-shadow:inset 0 0 0 1px var(--edge);border-radius:var(--base);background:var(--well,var(--wash));margin:8px 0}.home textarea{width:100%;display:block;resize:vertical;min-height:52px;max-height:14vh;line-height:20px;background:none;border:0;padding:4px}.home .draft textarea{outline:none}.home .counters{gap:4px}.home .counters label{margin-left:auto;font-size:12px}.home .reply footer button{font-size:14px;justify-content:center;padding:0 12px}.home .send:enabled{background:var(--action);color:var(--on-primary)}.home .send:enabled:hover{filter:brightness(.93)}.home .send:active{filter:brightness(.85)}.home .send:disabled{background:var(--chosen)}.home .reply footer button:last-child:not(.send){margin-left:auto}.home .evidence{grid-template-rows:auto minmax(0,1fr)}.home .evidence img{max-width:100%;height:auto}.home pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.home .evidence input{width:100%;height:auto}.home .evidence label{display:grid}.home .removed{color:var(--blocker)}.home .added{color:var(--good)}\n.layout.focus.reading .threads{display:none}.layout.split.reading{grid-template-columns:236px minmax(300px,30%) minmax(0,1fr)}@container(max-width:1099px){.layout.split.reading{grid-template-columns:minmax(285px,36%) minmax(0,1fr)}.layout.split.reading nav{display:none}}@container(max-width:799px){.layout,.layout.split.reading{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:4px}.home nav{flex-direction:row;align-items:center;overflow:visible}.home nav button{width:auto;font-size:13px;gap:4px}.home nav>.nav:has(+.health){margin:0 0 0 auto;border:0}.home .projectList,.home .health,.layout.reading nav,.layout.reading .threads{display:none}.layout.reading{grid-template-rows:minmax(0,1fr)}.home .segments button{font-size:12px}.home .threads,.home .reader{padding:0 8px}}\n@container(max-width:540px){.home .toolLine button[aria-haspopup] svg:first-child{display:none}.home .toolLine button[aria-haspopup]{font-size:12px}.home .toolLine button{padding:0 4px;gap:2px}.home .toolLine{gap:4px}.home .searchBox{padding:0 4px;gap:4px}.home .searchBox input{font-size:13px}.home .mail{padding:10px 4px}.home .body,.home .reply{padding:8px 4px}.home .reply footer{gap:4px}.home .reply footer button{font-size:13px;padding:0 8px}.home .question{padding:12px 8px 4px}.home .question footer button{padding:0 4px}.home .segments button{padding:0 4px;gap:4px}}@container(max-width:410px){.home .segments button{flex-direction:column-reverse;gap:0}.home nav button{padding:0 4px}.home nav button svg{display:none}.home .searchBox input{font-size:12px}.home .question footer small{width:100%}.home .reply footer button:last-child svg{display:none}.home .threads,.home .reader{--hit:40px}}@media(pointer:coarse){.home{--hit:40px}}.home .bar .checks>button{position:sticky;bottom:0;background:var(--background);box-shadow:inset 0 0 0 1px var(--edge);justify-content:center}.home .checks>button:hover{color:var(--action)}.home .threads>p,.home.feedback{padding:20px 12px}.feedback button{margin-top:8px;box-shadow:inset 0 0 0 1px var(--line)}.home .type,.home .chip,.home .recommend,.home .answered,.home kbd{font-family:Geist,\"Geist Sans\",system-ui,sans-serif}.home .reader:has(.reply){min-height:0}.home .reader .question .answered{background:var(--soft)}.home .mail[aria-selected=true]:focus-visible{outline-color:var(--focus)}.home .reader .reply button:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--edge)}.home .threads .sheet button:focus-visible{outline:2px solid var(--focus)}.home .reader .send:disabled{background:var(--soft);color:var(--dim);opacity:1}.home .bar .checks{align-items:start}.home .checks fieldset{min-inline-size:0}.home .checks label{line-height:16px;padding-block:4px}.home .draft .chip,.home .question .recommend{font-family:Geist,system-ui,sans-serif}.home .searchBox:focus-within{outline-offset:-2px}.home .sheet[role=dialog]{background:var(--background)}.home .threads .mail:hover{background:var(--soft)}.home .threads .mail:active{background:var(--chosen)}.home .sender>div{flex:1}.home .toolLine button[aria-expanded=true]{box-shadow:inset 0 0 0 1px var(--focus)}@container(max-width:410px){.home .sender{display:grid;grid-template-columns:1fr auto auto;gap:4px}.home .sender>svg{display:none}.home .sender>div{grid-column:1/-1}.home .sender time{margin-left:0}.home .sender>button{grid-column:3}.home .question h3{font-size:14px;line-height:20px}.home .body h2{font-size:16px;line-height:24px}.home .reply label{min-height:40px}.home .reply footer{gap:4px}.home .toolLine button[aria-haspopup] svg:first-child{display:none}.home .searchBox input::placeholder{font-size:0}.home .searchBox:has(input:placeholder-shown):not(:focus-within):after{content:'Search';font-size:12px;color:var(--dim);position:absolute;left:24px;pointer-events:none}.home .searchBox{position:relative}}@container(max-width:280px){.home .toolLine button span{display:none}.home .searchBox:after{display:none}}"
+      }
+    ],
+    "title": "Mito Inbox"
+  },
+  "extensions": [
+    {
+      "id": "home",
+      "target": "titlebar.after",
+      "blocks": [
+        {
+          "kind": "view",
+          "height": 40,
+          "module": "export default ({h,icon})=>({intent,popup})=>h('button',{title:'Toggle Mito Inbox',style:{display:'flex',alignItems:'center',gap:6,borderRadius:6,minHeight:40,padding:'0 12px',whiteSpace:'nowrap',font:'500 14px/20px Geist,system-ui,sans-serif',WebkitAppRegion:'no-drag',cursor:'pointer'},onClick:()=>document.querySelector('[data-mito-home]')?.checkVisibility()?intent('hide'):popup('surface')},icon('inbox'),'Mito Inbox')"
+        }
+      ]
+    }
+  ],
+  "intents": {
+    "hide": {
+      "layout": {
+        "context": false
+      }
+    },
+    "reply": {
+      "mito": {
+        "prompt": "Answer {{text}} ({{id}}): {{answer}}\n{{rule}}\n{{receiptLine}}",
+        "label": "{{var:AGENT_NAME}}"
+      }
+    },
+    "compose": {
+      "mito": {
+        "prompt": "New message for {{var:AGENT_NAME}}: {{answer}}\n{{rule}}\n{{receiptLine}}"
+      }
+    }
+  },
+  "pulses": [
+    {
+      "id": "git",
+      "url": "engine://git/changes",
+      "every": 60,
+      "limit": 400,
+      "paint": false,
+      "map": {
+        "text": "{{path}}"
+      }
+    },
+    {
+      "id": "sessions",
+      "url": "engine://sessions/recent",
+      "every": 60,
+      "limit": 400,
+      "paint": false,
+      "map": {
+        "text": "{{title | default:Session}}",
+        "fields": {
+          "id": "{{id}}",
+          "updatedAt": "{{updatedAt}}",
+          "tabId": "{{tabId}}"
+        }
+      }
+    },
+    {
+      "id": "tabs",
+      "url": "engine://tabs/open",
+      "every": 5,
+      "paint": false,
+      "limit": 400,
+      "map": {
+        "text": "{{tabId | default:unknown}}",
+        "fields": {
+          "tabId": "{{tabId}}",
+          "working": "{{working}}"
+        }
+      }
+    }
+  ],
+  "state": {
+    "needs": true,
+    "history": [],
+    "outbox": true,
+    "running": false,
+    "quiet": false,
+    "layout": "Focus",
+    "projects": false,
+    "sent": false,
+    "new_runs": false
+  },
+  "chrome": {
+    "ui": {
+      "css": ".morph-surface[data-cell=\"mito-home\"] .morph-surface-header,.morph-surface[data-cell=\"mito-home\"] .morph-surface-title{display:none}.morph-surface[data-cell=\"mito-home\"] .morph-surface-foot{display:none}.morph-surface[data-cell=\"mito-home\"][data-chrome=\"plain\"]{background:transparent!important;box-shadow:none!important;padding:0 var(--s-2) var(--s-3);backdrop-filter:none}"
+    }
+  }
+}

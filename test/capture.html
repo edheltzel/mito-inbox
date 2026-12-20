@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
+<style>:root{--background:#0a0a0a;--surface-strong:#111;--foreground:#ededed;--primary-foreground:#0a0a0a;--ok:#63c174}body{margin:0;background:#0a0a0a;color:#ededed;overflow:hidden}#app{padding:8px 12px}.g{display:inline-block;width:14px;text-align:center;font-style:normal}</style>
+<style id="css"></style></head><body><div id="app"></div>
+<script type="module">
+import { h, render } from "preact";
+import * as hooks from "preact/hooks";
+import mod from "../mito-home.mjs";
+import J from "../mito-home.json" with { type: "json" };
+const find = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = find(v); if (r) return r; } } return ""; };
+document.getElementById("css").textContent = find(J);
+const glyph = { archive: "▣", inbox: "⇩", menu: "☰", "chevron-down": "▾", "chevron-right": "▸", x: "✕", "undo-2": "↶", search: "⌕", send: "➤", "arrow-left": "←", mail: "✉", ellipsis: "⋯", reply: "↩", "square-pen": "✎", bot: "◈", diamond: "◆", "sliders-horizontal": "≡", keyboard: "⌨", "list-filter": "☷", layers: "▤", "arrow-down-wide-narrow": "⇅", pin: "⌖", "refresh-cw": "⟳" };
+const icon = (n) => h("i", { className: "g" }, glyph[n] || "•");
+const P = new URLSearchParams(location.search);
+const view = P.get("v") || "inbox", width = Number(P.get("w")) || 0;
+if (width) document.getElementById("app").style.width = width + "px";
+const now = Date.now(), m = 60000;
+const T = { foreground: "#ededed", background: "#0a0a0a", muted: "#8f8f8f", mutedBackground: "#161616", border: "#2a2a2a", ring: "#52a8ff", primary: "#ededed", warning: "#ffb224", destructive: "#ff6166" };
+const wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
+const lanes = [
+  lane({ tabId: "L1", label: "Store review fixes", checkout: "/r/Ambient Music", phase: "waiting", lastActivityAt: now - 4 * m, observedModelId: "openai/gpt-5.2-codex", ask: { askId: "a1", question: "All 7 review items are fixed and the build passes. Publish the fixes to the Raycast Store now, or hold for one more test pass?", options: ["Publish now", "Hold for a test pass"], brief: { context: ["Fixed icon contrast, metadata and screenshots. PR #31 has the diff."], recommend: { label: "Publish now" } } } }),
+  lane({ tabId: "L2", label: "Hook tests", checkout: "/r/Recall", phase: "waiting", lastActivityAt: now - 41 * m, ask: { askId: "a2", question: "Review changes? PR #142 is ready.", options: ["Approve", "Hold"] } }),
+  lane({ tabId: "L3", label: "Brighten status labels", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 60 * m }),
+  lane({ tabId: "L4", label: "Threaded inbox", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 2 * 60 * m }),
+  lane({ tabId: "L5", label: "Release notes", checkout: "/r/edheltzel.codes", phase: "running", lastActivityAt: now - 3 * 60 * m }),
+];
+const cards = [{ id: "C2", title: "Hook tests", laneTabId: "L2", checkout: "/r/Recall", column: "doing", updatedAt: now - 41 * m, note: "PR #142" }];
+const data = { lanes: { lanes, projects: [], closed: [] }, board: { cards }, status: { tabId: "lead", enabled: true } };
+let state = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
+const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
+const Home = mod({ h, hooks, icon, tokens: T });
+const hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
+let tick = () => {};
+function App() {
+  const [, setTick] = hooks.useState(0);
+  tick = () => setTick((n) => n + 1);
+  const setState = async ({ set }) => { state = { ...state, ...set }; tick(); return true; };
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/Mito" }), hot }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: P.get("mode") === "native" ? {} : { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" }, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+}
+const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); };
+render(h(App), document.getElementById("app"));
+await wait(300);
+if (view === "inbox") await click('.quick [data-filter="review"]');
+if (view === "reader") await click(".mail.thread", "Store review fixes");
+if (view === "archived") { await click(".rowAct", "Archive"); await click(".nav", "Archived"); }
+if (view === "menu") await click(".navBtn");
+if (view === "bulk") {
+  if (P.get("a")) { state = { ...state, actions: P.get("a") }; tick(); await wait(); }
+  for (const n of [...document.querySelectorAll(".threadRow .pick")].slice(0, 3)) { n.click(); await wait(); }
+}
+document.body.dataset.ready = "1";
+</script></body></html>

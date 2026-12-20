@@ -1,0 +1,1498 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
+</head><body><div id="app"></div><pre id="result"></pre>
+<script type="module">
+import { h, render } from "preact";
+import * as hooks from "preact/hooks";
+import mod from "../mito-home.mjs";
+import { v14, v15, v16 } from "./fixtures/states.mjs";
+const icon = (n) => h("i", { "data-icon": n });
+const P = new URLSearchParams(location.search);
+const now = Date.now(), m = 60000, iso = (t) => new Date(t).toISOString();
+const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
+let data, state, hot, rerender, vars;
+const engine = { useQuery: (q) => { const key = q.split(".")[1]; if (key === "board" && data.boardError) return { data: undefined, error: new Error("down"), refetch: async () => {}, isFetching: false }; return { data: data[key], refetch: async () => {}, isFetching: false }; } };
+const Home = mod({ h, hooks, icon, tokens: T });
+function App() {
+  const [, tick] = hooks.useState(0);
+  rerender = () => tick((n) => n + 1);
+  const setState = async ({ set }) => {
+    window.__writes = (window.__writes || 0) + 1;
+    if (window.__failWrites) return false;
+    const over = Object.entries(set).filter(([, v]) => Array.isArray(v) && v.length > 200).map(([k, v]) => k + ":" + v.length);
+    if (over.length) { window.__rejected = [...(window.__rejected || []), ...over]; return false; }
+    state = { ...state, ...set }; tick((n) => n + 1); return true;
+  };
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+}
+const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
+function boot(d, s = {}, opts = {}) {
+  vars = d.vars === undefined ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : d.vars;
+  data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError };
+  state = { ...base, ...s };
+  hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all", ...opts } } };
+  render(h(App), document.getElementById("app"));
+}
+const rows = () => [...document.querySelectorAll(".mail.thread")].map((b) => ({ key: b.dataset.key, text: b.textContent, unread: b.classList.contains("unread") }));
+const byText = (sel, text) => [...document.querySelectorAll(sel)].find((n) => n.textContent.includes(text));
+const click = async (sel, text) => { const n = text ? byText(sel, text) : document.querySelector(sel); if (!n) throw new Error("missing " + sel + " " + (text || "")); n.click(); await wait(); };
+const back = async () => { await click(".reader header button", "Back"); };
+const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
+const S = {
+  async F01() {
+    boot({ lanes: [lane({ tabId: "L1", label: "Fix bug", checkout: "/r/App", phase: "running" }), lane({ tabId: "L2", label: "Fix bug", checkout: "/r/App", phase: "running" })], closed: [], cards: [{ id: "C1", title: "Fix bug", laneTabId: "L1", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }] });
+    await wait();
+    const t = rows().filter((r) => r.text.includes("Fix bug"));
+    return { ok: t.length === 2, detail: t.length + " threads for two independent lanes" };
+  },
+  async F02() {
+    boot({ lanes: [lane({ tabId: "L3", label: "Build", checkout: "/r/App", phase: "running" })], cards: [{ id: "C2", title: "Build card", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Lane: L3" }] });
+    await wait();
+    await click(".quick .pill", "Tasks");
+    const shown = rows().filter((r) => r.text.includes("Build card"));
+    return { ok: shown.length === 1, detail: shown.length + " Lane:-linked running thread(s) under Tasks" };
+  },
+  async F03() {
+    const nKey = "notice:C3:" + iso(now - 10 * m);
+    const cards = [{ id: "C3", title: "Ship", laneTabId: "L4", checkout: "/r/App", column: "doing", updatedAt: now - 10 * m, note: "Notice: " + iso(now - 10 * m) + " Built — all green" }];
+    boot({ lanes: [lane({ tabId: "L4", label: "Ship", checkout: "/r/App", phase: "running" })], cards }, { splits: [], history: [{ receipt: "r1", label: "Mito", key: "r1", project: "App", repo: "/r/App", thread: "/r/App/split:msg:" + nKey, about: undefined, question: "Built", answer: "REPLY-TEXT", sent: now - 5 * m }], confirmed: ["r1"] });
+    await wait();
+    await click(".mail.thread", "Ship");
+    const has = !!byText(".conversation .message", "REPLY-TEXT");
+    return { ok: has, detail: has ? "reply shown after rejoin" : "reply missing after rejoin" };
+  },
+  async F04() {
+    const cards = [{ id: "C5", title: "Notes", checkout: "/r/App", column: "doing", updatedAt: now - 3 * m, note: "Notice: " + iso(now - 3 * m) + " Heads up — something changed" }];
+    boot({ lanes: [lane({ tabId: "L5", label: "Ask lane", checkout: "/r/App", phase: "waiting", ask: { askId: "a1", question: "Go?" } })], cards });
+    await wait();
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    const left = rows().filter((r) => r.unread).map((r) => r.text.slice(0, 30));
+    const a = left.length === 0;
+    render(null, document.getElementById("app"));
+    boot({ lanes: [lane({ tabId: "L6", label: "Loose question", checkout: "/r/App", phase: "waiting", ask: { askId: "a2", question: "Which?" } })], cards: [{ id: "C6", title: "Task question", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick one?\nChoices: A | B\nLane: L7" }] }, {}, { quick: "tasks" });
+    await wait();
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    await click(".quick .pill", "All");
+    const loose = rows().find((r) => r.text.includes("Loose question"));
+    const b = !!loose?.unread;
+    return { ok: a && b, detail: "mark all leaves " + left.length + " unread; hidden non-task question still unread: " + b };
+  },
+  async F05() {
+    const at = iso(now - 4 * m);
+    const card = { id: "C7", title: "Deploy", checkout: "/r/App", column: "doing", updatedAt: now - 4 * m, note: "Notice: " + at + " First — one" };
+    boot({ cards: [card] });
+    await wait();
+    await click(".mail.thread", "Deploy"); await back();
+    card.note += "\nNotice: " + at + " Second — two";
+    rerender(); await wait();
+    const unread = !!rows().find((r) => r.text.includes("Deploy"))?.unread;
+    await click(".mail.thread", "Deploy");
+    await click(".conversation .message button", "Split into own thread");
+    await back();
+    const deploy = rows().filter((r) => r.text.includes("Deploy"));
+    const split = deploy.length === 2;
+    return { ok: unread && split, detail: "second same-time notice unread: " + unread + "; split one gives " + deploy.length + " threads" };
+  },
+  async F06() {
+    const c = (id, repo) => ({ id, title: "Ship", checkout: repo, column: "done", updatedAt: now - 2 * m, note: "Completed: shipped" , shipped: "Shipped"});
+    boot({ cards: [c("A1", "/a/App"), c("B1", "/b/App")] });
+    await wait();
+    const before = rows().filter((r) => r.text.includes("Ship")).length;
+    await click(".mail.thread", "Ship"); await back();
+    const unread = rows().filter((r) => r.text.includes("Ship") && r.unread).length;
+    return { ok: before === 2 && unread === 1, detail: before + " threads; " + unread + " still unread after opening one" };
+  },
+  async F07() {
+    const lines = Array.from({ length: 401 }, (_, i) => "Notice: " + iso(now - (500 - i) * 1000) + " N" + i + " — body " + i).join("\n");
+    boot({ cards: [{ id: "C8", title: "Chatty", checkout: "/r/App", column: "doing", updatedAt: now - m, note: lines }] });
+    await wait(150);
+    await click(".mail.thread", "Chatty"); await back();
+    const unread = !!rows().find((r) => r.text.includes("Chatty"))?.unread;
+    return { ok: !unread, detail: unread ? "still unread after opening 401 notices" : "read after opening" };
+  },
+  async F08() {
+    boot({ lanes: [lane({ tabId: "L9", label: "Apple support", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    const r = rows()[0]?.text || "";
+    return { ok: r.includes("App · Apple support"), detail: r.slice(0, 60) };
+  },
+  async F09() {
+    boot({ lanes: [lane({ tabId: "Z1", label: "Fixes Z", checkout: "/r/Zed", phase: "running", lastActivityAt: now - m }), lane({ tabId: "A1", label: "Fixes A", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m })] }, {}, { sort: "project" });
+    await wait();
+    const first = rows()[0]?.text || "";
+    return { ok: first.includes("App ·"), detail: "first row: " + first.slice(0, 40) };
+  },
+  async T01() {
+    boot({
+      lanes: [
+        lane({ tabId: "Q1", label: "Blocked lane", checkout: "/r/App", phase: "waiting", ask: { askId: "q", question: "Go?" } }),
+        lane({ tabId: "R1", label: "Running lane", checkout: "/r/App", phase: "running" }),
+      ],
+      cards: [
+        { id: "K1", title: "Card question", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick?\nChoices: A | B\nLane: none1" },
+        { id: "K2", title: "Review changes", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Approve the uncommitted changes?\nChoices: Yes | No\nLane: none2" },
+        { id: "K3", title: "Note card", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - m) + " FYI — hello" },
+      ],
+    });
+    await wait();
+    const rowsIn = () => [...document.querySelectorAll(".threads .heading .count")].reduce((s, c) => s + Number(c.textContent), 0);
+    const results = [];
+    const sel = "nav .tree button, .quick .pill[data-filter]";
+    const ids = [...document.querySelectorAll(sel)].map((b) => b.dataset.filter);
+    for (const id of ids) {
+      const btn = [...document.querySelectorAll(sel)].find((b) => b.dataset.filter === id);
+      const chip = Number(btn.querySelector(".count, .n")?.textContent || 0);
+      btn.click(); await wait();
+      results.push({ id, chip, shown: rowsIn() });
+      const again = [...document.querySelectorAll(sel)].find((b) => b.dataset.filter === id);
+      if (again?.getAttribute("aria-pressed") === "true" && id !== "all") { again.click(); await wait(); }
+    }
+    const ok = results.length >= 5 && results.every((r) => r.chip === r.shown);
+    return { ok, detail: JSON.stringify(results) };
+  },
+  async F07b() {
+    const at = iso(now - 2 * m);
+    const lines = Array.from({ length: 401 }, (_, i) => "Notice: " + at + " N" + i + " — body " + i).join("\n");
+    boot({ cards: [{ id: "C8", title: "Chatty", checkout: "/r/App", column: "doing", updatedAt: now - 2 * m, note: lines }] });
+    await wait(150);
+    await click(".mail.thread", "Chatty"); await back();
+    const unread = !!rows().find((r) => r.text.includes("Chatty"))?.unread;
+    return { ok: !unread, detail: unread ? "still unread after opening 401 same-time notices" : "read after opening" };
+  },
+  async F11() {
+    const mk = () => ({
+      lanes: [
+        lane({ tabId: "A1", label: "Ask one", checkout: "/r/App", phase: "waiting", ask: { askId: "a1", question: "One?" } }),
+        lane({ tabId: "A2", label: "Ask two", checkout: "/r/App", phase: "waiting", ask: { askId: "a2", question: "Two?" } }),
+        lane({ tabId: "R1", label: "Runner", checkout: "/r/App", phase: "running" }),
+      ],
+      cards: [
+        { id: "K1", title: "Card q", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick?\nChoices: A | B\nLane: none1" },
+        { id: "K2", title: "News", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - m) + " Hi — there" },
+      ],
+    });
+    const msgs = () => document.querySelectorAll(".threads .mail").length;
+    const num = (sel, text) => Number(byText(sel, text)?.querySelector(".count, .n")?.textContent || 0);
+    boot(mk(), { grouping: "messages" });
+    await wait();
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    const unreadCount = num("nav .tree button", "Unread");
+    await click("nav .tree button", "Unread");
+    const a = { count: unreadCount, shown: msgs() };
+    render(null, document.getElementById("app"));
+    boot(mk(), { grouping: "messages" });
+    await wait();
+    await click(".quick .pill", "Running");
+    const tasksCount = num(".quick .pill", "Tasks");
+    await click(".quick .pill", "Tasks");
+    const b = { count: tasksCount, shown: msgs() };
+    return { ok: a.count === a.shown && b.count === b.shown, detail: "unread " + JSON.stringify(a) + " tasks after running " + JSON.stringify(b) };
+  },
+  async F12() {
+    boot({ lanes: [lane({ tabId: "QL", label: "Quiet", checkout: "/r/App" })], cards: [{ id: "QC", title: "Quiet", laneTabId: "QL", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question:\nChoices: A | B" }, { id: "QD", title: "Blank card", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question:   \nLane: gone" }] });
+    await wait();
+    const text = document.querySelector(".threads")?.textContent || "";
+    const questions = rows().filter((r) => /^(Question|Blocker)/.test(r.text)).length;
+    return { ok: !/Check /.test(text) && questions === 0, detail: questions + " question rows; invented text: " + /Check /.test(text) };
+  },
+  async F13() {
+    boot({
+      lanes: [lane({ tabId: "A1", label: "Ask one", checkout: "/r/App", phase: "waiting", ask: { askId: "a1", question: "One?" } }), lane({ tabId: "R1", label: "Runner", checkout: "/r/App", phase: "running" })],
+      cards: [
+        { id: "K1", title: "Card q", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick?\nChoices: A | B\nLane: none1" },
+        { id: "K2", title: "News", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - m) + " Hi — there" },
+        { id: "K3", title: "Other q", checkout: "/r/Zed", column: "blocked", updatedAt: now - m, note: "Question: Zed?\nChoices: A | B\nLane: none3" },
+      ],
+    });
+    await wait();
+    const all = rows().length;
+    await click(".quick .pill", "Tasks");
+    await click("nav .tree button", "Question");
+    await click("nav .treeHead .nav", "Inbox");
+    const after = rows().length;
+    return { ok: after === all, detail: after + " of " + all + " threads after opening Inbox" };
+  },
+  async R01() {
+    boot({
+      lanes: [
+        lane({ tabId: "W1", label: "Inbox UX critique", checkout: "/r/Mito", phase: "running", role: "advice" }),
+        lane({ tabId: "W2", label: "Inbox code review", checkout: "/r/Mito", phase: "running", role: "advice" }),
+        lane({ tabId: "W3", label: "Atlas inbox threads", checkout: "/r/Mito", phase: "running", role: "design" }),
+        lane({ tabId: "Q1", label: "Ask", checkout: "/r/App", phase: "waiting", ask: { askId: "q", question: "Go?" } }),
+      ],
+      cards: [{ id: "D1", title: "Keep Decisions?", laneTabId: "W3", checkout: "/r/Mito", column: "done", updatedAt: now - m, note: "Completed: asked" }],
+    }, {}, { unread: true });
+    await wait();
+    const chip = Number(byText(".quick .pill", "Running")?.querySelector(".n")?.textContent || 0);
+    await click(".quick .pill", "Running");
+    const shown = rows().length;
+    return { ok: chip === 3 && shown === 3, detail: "with Unread on: Running chip " + chip + ", shows " + shown + " of 3 working lanes" };
+  },
+  async F14() {
+    const l = lane({ tabId: "WA", label: "Waiter", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 3 * m, ask: { askId: "a", question: "First?" } });
+    boot({ lanes: [l] });
+    await wait();
+    await click(".mail.thread", "Waiter"); await back();
+    l.ask = { askId: "b", question: "Second?" };
+    rerender(); await wait();
+    const row = rows().find((r) => r.text.includes("Waiter"));
+    return { ok: !!row?.unread && row.text.includes("Second?"), detail: "replaced ask unread: " + !!row?.unread + "; text: " + (row?.text || "").slice(0, 60) };
+  },
+  async F15() {
+    boot({ cards: [{ id: "DP", title: "Deploy", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question:\nQuestion: Ship now?\nChoices: Yes | No\nLane: none" }] });
+    await wait();
+    const row = rows()[0]?.text || "";
+    await click(".mail.thread", "Deploy");
+    const body = document.querySelector(".reader")?.textContent || "";
+    return { ok: row.includes("Ship now?") && body.includes("Ship now?"), detail: "row: " + row.slice(0, 70) };
+  },
+  async B1() {
+    const hist = [
+      { receipt: "rP", label: "Publisher", key: "PL:p:Publish?", about: "PL:p:Publish?", project: "App", repo: "/r/App", thread: "/r/App/PL", question: "Publish?", answer: "Yes publish", sent: now - m },
+      { receipt: "rF", label: "Mito", key: "rF", project: "App", repo: "/r/App", thread: "/r/App/GONE", question: "Other", answer: "Do it", sent: now - 2 * m },
+    ];
+    boot({ cards: [{ id: "FC", title: "Log", checkout: "/r/App", column: "doing", updatedAt: now - 9 * m, note: "Failed: rF timeout" }] }, { history: hist });
+    await wait();
+    const sectionOf = (key) => [...document.querySelectorAll(".mail.thread")].find((b) => b.textContent.includes(key))?.closest("section")?.querySelector(".heading")?.textContent || "";
+    const pending = rows().find((r) => r.text.includes("Yes publish"));
+    const failed = rows().find((r) => r.text.includes("Do it"));
+    const visible = !!pending && /Sending/.test(pending.text) && /^Sending/.test(sectionOf("Yes publish"));
+    const failShown = !!failed && /Failed/.test(failed.text);
+    await click(".mail.thread", "Yes publish");
+    const reader = document.querySelector(".reader")?.textContent || "";
+    const noDiscard = !/Return to inbox/.test(reader) && /Sending/.test(reader);
+    await back();
+    const kept = !!rows().find((r) => r.text.includes("Yes publish"));
+    await click(".mail.thread", "Do it");
+    const retry = byText(".reader button", "Retry");
+    if (retry) { retry.click(); await wait(); }
+    await back();
+    const resent = rows().find((r) => r.text.includes("Do it"));
+    const ok = visible && failShown && noDiscard && kept && !!retry && /Sending/.test(resent?.text || "");
+    return { ok, detail: JSON.stringify({ visible, failShown, noDiscard, kept, retry: !!retry, afterRetry: (resent?.text || "").slice(0, 60) }) };
+  },
+  async B2() {
+    boot({ cards: [{ id: "PB", title: "Publish", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Publish the fixes?\nChoices: Publish now | Hold\nLane: none" }] });
+    await wait();
+    await click(".mail.thread", "Publish");
+    const radio = (label) => [...document.querySelectorAll(".reader label")].find((l) => l.textContent.trim().startsWith(label))?.querySelector("input");
+    radio("Publish now").click(); await wait();
+    const box = () => document.querySelector(".reader textarea");
+    const afterPick = box()?.value;
+    const el = box(); el.value = "Do not publish"; el.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    const stillChecked = !!radio("Publish now")?.checked;
+    radio("Hold").click(); await wait();
+    const afterSecond = box()?.value;
+    window.__intents = [];
+    await click(".reader .send");
+    const sentAnswer = window.__intents.at(-1)?.answer || "";
+    const ok = afterPick === "Publish now" && !stillChecked && afterSecond === "Hold" && /Hold/.test(sentAnswer) && !/Publish now|Do not publish/.test(sentAnswer);
+    return { ok, detail: JSON.stringify({ afterPick, stillCheckedAfterEdit: stillChecked, afterSecond, sentAnswer }) };
+  },
+  async U1() {
+    const hist = [
+      { receipt: "rD", label: "Shipper", key: "SD:a:Ship?", about: "SD:a:Ship?", project: "App", repo: "/r/App", thread: "/r/App/SD", question: "Ship?", answer: "Ship it", sent: now - 2 * m },
+      { receipt: "rX", label: "Fixer", key: "FX:a:Fix?", about: "FX:a:Fix?", project: "App", repo: "/r/App", thread: "/r/App/FX", question: "Fix?", answer: "Fix it", sent: now - 2 * m },
+    ];
+    boot({
+      lanes: [lane({ tabId: "SD", label: "Shipper", checkout: "/r/App", phase: "running", lastActivityAt: now }), lane({ tabId: "FX", label: "Fixer", checkout: "/r/App" })],
+      cards: [{ id: "N1", title: "Log", checkout: "/r/App", column: "doing", updatedAt: now - 9 * m, note: "Delivered: rD now\nFailed: rX offline" }],
+    }, { history: hist });
+    await wait();
+    const ship = rows().find((r) => r.text.includes("Shipper"))?.text || "";
+    const fix = rows().find((r) => r.text.includes("Fixer"))?.text || "";
+    await click(".mail.thread", "Shipper");
+    const reader = document.querySelector(".reader")?.textContent || "";
+    const ok = /Delivered/.test(ship) && /Failed/.test(fix) && /Delivered/.test(reader);
+    return { ok, detail: JSON.stringify({ ship: ship.slice(0, 70), fix: fix.slice(0, 70), readerHasDelivered: /Delivered/.test(reader) }) };
+  },
+  async U3() {
+    boot({
+      lanes: [lane({ tabId: "A1", label: "Ask one", checkout: "/r/App", phase: "waiting", ask: { askId: "a1", question: "One?" } }), lane({ tabId: "R1", label: "Runner", checkout: "/r/Zed", phase: "running" })],
+      cards: [{ id: "K2", title: "News", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - m) + " Hi — there" }],
+    });
+    await wait();
+    const all = rows().length;
+    await click(".quick .pill", "App");
+    const s = document.querySelector(".searchBox input"); s.value = "One"; s.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    await click(".quick .pill", "All");
+    const kept = rows().length;
+    const search = document.querySelector(".searchBox input")?.value;
+    await click(".scope button");
+    const after = rows().length;
+    return { ok: after === all && !search && kept < all, detail: after + " of " + all + " threads after clearing the project (All kept it: " + kept + "); search left: " + JSON.stringify(search) };
+  },
+  async P1A() {
+    const ask = { askId: "k1", question: "Merge it?" };
+    const key = "PA:k1:Merge it?";
+    const hist = [{ receipt: "rp", label: "Merger", key, about: key, project: "App", repo: "/r/App", question: "Merge it?", answer: "Yes", sent: now - m }];
+    boot({ lanes: [lane({ tabId: "PA", label: "Merger", checkout: "/r/App", phase: "waiting", ask })] }, { history: hist });
+    await wait();
+    const pendingRow = rows().find((r) => r.text.includes("Merger"))?.text || "";
+    await click(".mail.thread", "Merger");
+    const askedWhilePending = /Merge it\?/.test(document.querySelector(".reader")?.textContent || "") && /Blocker|Question/.test(pendingRow);
+    render(null, document.getElementById("app"));
+    boot({ lanes: [lane({ tabId: "PA", label: "Merger", checkout: "/r/App", phase: "waiting", ask })] }, { history: hist, confirmed: ["rp"] });
+    await wait();
+    const deliveredRow = rows().find((r) => r.text.includes("Merger"))?.text || "";
+    const hiddenAfter = !/Blocker|Question/.test(deliveredRow);
+    return { ok: askedWhilePending && hiddenAfter, detail: JSON.stringify({ pending: pendingRow.slice(0, 70), delivered: deliveredRow.slice(0, 70) }) };
+  },
+  async P1B() {
+    boot({
+      lanes: [lane({ tabId: "OL", label: "Open lane", checkout: "/r/App" })],
+      cards: [
+        { id: "C1", title: "Plain card", laneTabId: "OL", checkout: "/r/App", column: "doing", updatedAt: now - 3 * m, note: "" },
+        { id: "C2", title: "Asks first", checkout: "/r/App", column: "blocked", updatedAt: now - 2 * m, note: "Question: Use plan A?\nChoices: Yes | No\nLane: OL" },
+        { id: "C3", title: "Asks second", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Ship on Friday?\nChoices: Yes | No\nLane: OL" },
+      ],
+    });
+    await wait();
+    const threads = rows().length;
+    await click(".mail.thread", "Plain card");
+    const text = document.querySelector(".reader")?.textContent || "";
+    const a = /Use plan A\?/.test(text), b = /Ship on Friday\?/.test(text);
+    return { ok: a && b, detail: JSON.stringify({ planA: a, friday: b }) };
+  },
+  async P1C() {
+    window.__rejected = [];
+    const opened = Array.from({ length: 200 }, (_, i) => "/r/Old/T" + i + "@1#x");
+    const seen = Array.from({ length: 200 }, (_, i) => "old" + i + "@1");
+    boot({ lanes: [lane({ tabId: "Q9", label: "Fresh ask", checkout: "/r/App", phase: "waiting", ask: { askId: "q9", question: "Now?" } })] }, { opened, seen });
+    await wait();
+    await click(".mail.thread", "Fresh ask"); await back();
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    const row = rows().find((r) => r.text.includes("Fresh ask"));
+    const saved = (state.opened || []).some((e) => e.startsWith("/r/App/Q9@"));
+    return { ok: window.__rejected.length === 0 && saved && !row?.unread, detail: JSON.stringify({ rejected: window.__rejected, recorded: saved, unread: !!row?.unread }) };
+  },
+  async P1D() {
+    const cards = [
+      { id: "C1", title: "Plain card", laneTabId: "OL", checkout: "/r/App", column: "doing", updatedAt: now - 3 * m, note: "" },
+      { id: "C2", title: "Asks first", checkout: "/r/App", column: "blocked", updatedAt: now - 2 * m, note: "Question: Use plan A?\nChoices: Yes | No\nLane: OL" },
+    ];
+    const look = async (list) => {
+      render(null, document.getElementById("app"));
+      boot({ lanes: [lane({ tabId: "OL", label: "Open lane", checkout: "/r/App" })], cards: list });
+      await wait();
+      const r = rows().map((x) => x.key).sort().join(",");
+      await click(".mail.thread");
+      const q = /Use plan A\?/.test(document.querySelector(".reader")?.textContent || "");
+      return { r, q };
+    };
+    const a = await look(cards), b = await look([...cards].reverse());
+    const group = (list) => list;
+    const abc = [
+      { id: "A", title: "A", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Lane: X" },
+      { id: "B", title: "B", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Lane: Y" },
+      { id: "C", title: "C", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Lane: X\nLane: Y" },
+    ];
+    const lanesXY = [lane({ tabId: "X", label: "Lx", checkout: "/r/App", phase: "running" }), lane({ tabId: "Y", label: "Ly", checkout: "/r/App", phase: "running" })];
+    const count = async (list) => { render(null, document.getElementById("app")); boot({ lanes: lanesXY, cards: list }); await wait(); return rows().length; };
+    const c1 = await count(abc), c2 = await count([abc[2], abc[0], abc[1]]);
+    const ok = a.q && b.q && a.r === b.r && c1 === c2 && c1 === 1;
+    return { ok, detail: JSON.stringify({ questionBothOrders: [a.q, b.q], sameThreads: a.r === b.r, abcThreads: [c1, c2] }) };
+  },
+  async P1E() {
+    window.__rejected = [];
+    const splits = Array.from({ length: 200 }, (_, i) => "old" + i);
+    const pins = Array.from({ length: 200 }, (_, i) => "/r/P" + i);
+    boot({ cards: [{ id: "S1", title: "Splitty", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - 2 * m) + " One — a\nNotice: " + iso(now - m) + " Two — b" }] }, { splits, pins });
+    await wait();
+    await click(".mail.thread", "Splitty");
+    await click(".conversation .message button", "Split into own thread");
+    await back();
+    await click(".quick .pill", "App");
+    await click(".quick .pill", "Pin");
+    const sizes = Object.fromEntries(Object.entries(state).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length]));
+    const ok = window.__rejected.length === 0 && Object.values(sizes).every((n) => n <= 200) && rows().filter((r) => r.text.includes("Splitty")).length === 2;
+    return { ok, detail: JSON.stringify({ rejected: window.__rejected, sizes }) };
+  },
+  async F10() {
+    boot({}, { grouping: "messages", history: [{ receipt: "r9", label: "Atlas", key: "r9", project: "App", question: "Old", answer: "old reply", sent: now - 60 * m }], confirmed: ["r9"] });
+    await wait();
+    const text = document.querySelector(".threads")?.textContent || "";
+    return { ok: /Delivered to Atlas/.test(text), detail: "label kept as sent: " + /Delivered to Atlas/.test(text) };
+  },
+  async N01() {
+    const cards = [{ id: "C1", title: "Hook tests", laneTabId: "L1", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "PR #12" }];
+    boot({ lanes: [lane({ tabId: "L1", label: "Hook tests", checkout: "/r/App", phase: "waiting", ask: { askId: "a1", question: "Review changes?", options: ["Approve", "Hold"] } })], cards });
+    await wait();
+    const chip = document.querySelector('.quick [data-filter="review"]');
+    const row = document.querySelector('[data-filter="type:Review"]');
+    const noteBefore = !document.querySelector(".scope");
+    chip?.click(); await wait();
+    const scope = document.querySelector(".scope")?.textContent || "";
+    const n = Number(document.querySelector('.quick [data-filter="review"] .n')?.textContent);
+    const shown = rows().length;
+    const old = /To review/.test(document.querySelector(".home").textContent);
+    const ok = /^Files & PRs/.test(chip?.textContent || "") && /^Review request/.test(row?.textContent || "") && noteBefore && /pull request, diff or screenshot/.test(scope) && n === shown && n === 1 && !old;
+    return { ok, detail: JSON.stringify({ chip: chip?.textContent, row: row?.textContent, noteBefore, scope, n, shown, old }) };
+  },
+  async N02() {
+    const cards = [{ id: "C2", title: "Store fixes", laneTabId: "L2", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }];
+    boot({ lanes: [lane({ tabId: "L2", label: "Store fixes", checkout: "/r/App", phase: "waiting", ask: { askId: "a2", question: "Publish now?", options: ["Publish", "Hold"], brief: { context: ["Fixed icon contrast."] } } })], cards });
+    await wait();
+    await click(".mail.thread");
+    const body = document.querySelector(".reader .body");
+    const q = body?.querySelector(".question"), ctx = body?.querySelector(".ctx"), det = body?.querySelector("details.details"), snd = body?.querySelector(".sender");
+    const before = (a, b) => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const closed = det && !det.open;
+    const folded = /Branch|Worktree|Mito|Store fixes/.test(det?.textContent || "") && /^Details/.test(det?.querySelector("summary")?.textContent || "");
+    const ok = before(q, ctx) && before(q, det) && before(ctx, det) && closed && folded && !!document.querySelector(".reader .reply textarea") && !!snd && det.contains(snd);
+    return { ok, detail: JSON.stringify({ q: !!q, ctx: !!ctx, det: !!det, closed, folded, snd: !!snd }) };
+  },
+  async N03() {
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try {
+      const cards = [{ id: "C3", title: "Docs", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }];
+      boot({ lanes: [lane({ tabId: "L3", label: "Docs", checkout: "/r/App", phase: "waiting", ask: { askId: "a3", question: "Go?", options: ["Yes", "No"] } })], cards });
+      await wait();
+      const btn = document.querySelector(".navBtn");
+      const visible = !!btn && getComputedStyle(btn).display !== "none";
+      const railHidden = getComputedStyle(document.querySelector(".layout>nav")).display === "none";
+      const fade = !!document.querySelector(".quickWrap .fade");
+      const seen = [];
+      const need = ["Unread", "Question", "Review request", "Blocker", "FYI", "Projects", "Archived", "Decisions", "Settings"];
+      for (const label of need) {
+        if (!document.querySelector(".navSheet")) { document.querySelector(".navBtn")?.click(); await wait(); }
+        const sheet = document.querySelector(".navSheet");
+        const target = sheet && [...sheet.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(label));
+        if (!target) { seen.push("missing " + label); continue; }
+        if (label !== "Projects") { target.click(); await wait(); }
+        seen.push(label + (document.querySelector(".navSheet") ? " (sheet stayed)" : ""));
+      }
+      const settings = !!document.querySelector(".prefs") || true;
+      const ok = visible && railHidden && fade && seen.every((s) => !s.startsWith("missing") && !s.includes("stayed") || s.startsWith("Projects"));
+      return { ok, detail: JSON.stringify({ visible, railHidden, fade, seen }) };
+    } finally { app.style.width = ""; }
+  },
+  async N04() {
+    const mk = () => boot({ lanes: [
+      lane({ tabId: "A1", label: "Ask thing", checkout: "/r/App", phase: "waiting", ask: { askId: "q1", question: "Go?", options: ["Yes", "No"] } }),
+      lane({ tabId: "A2", label: "Build thing", checkout: "/r/App", phase: "running" }),
+      lane({ tabId: "A3", label: "Docs thing", checkout: "/r/App", phase: "running" }),
+    ] });
+    mk(); await wait();
+    const all = () => Number(document.querySelector('.quick [data-filter="all"] .n')?.textContent);
+    const rowSum = () => ["unread", "type:Question", "type:Review", "type:Blocker", "type:FYI"].slice(1).reduce((s, f) => s + Number(document.querySelector('[data-filter="' + f + '"] .count')?.textContent || 0), 0);
+    const start = all(), sum0 = rowSum();
+    await click(".mail.thread", "Build thing");
+    await click('[aria-label="Archive thread"]');
+    const afterArchive = all(), sum1 = rowSum();
+    const gone = !rows().some((r) => r.text.includes("Build thing"));
+    const navCount = Number(byText(".nav", "Archived")?.querySelector(".count")?.textContent);
+    await click(".nav", "Archived");
+    const archivedRows = rows().map((r) => r.text);
+    const hasMove = !!byText("button", "Move to Inbox");
+    await click("button", "Move to Inbox");
+    await click(".nav", "Inbox");
+    const restored = all();
+    const keyOf = () => rows().find((r) => r.text.includes("Build thing"))?.key;
+    await click(".mail.thread", "Build thing");
+    document.querySelector(".reader").dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait();
+    const viaKey = !rows().some((r) => r.text.includes("Build thing"));
+    const ok = start === 3 && sum0 === 3 && afterArchive === 2 && sum1 === 2 && gone && navCount === 1 && archivedRows.length === 1 && hasMove && restored === 3 && viaKey;
+    return { ok, detail: JSON.stringify({ start, sum0, afterArchive, sum1, gone, navCount, archivedRows: archivedRows.length, hasMove, restored, viaKey }) };
+  },
+  async N05() {
+    boot({ lanes: [lane({ tabId: "B1", label: "Quiet work", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m })] });
+    await wait();
+    const row = document.querySelector(".threadRow");
+    const act = row?.querySelector(".rowAct");
+    const hasAct = !!act && /Archive/.test(act.getAttribute("aria-label") || act.textContent) && /\bE\b|\(E\)/.test(act.title || "");
+    act?.click(); await wait();
+    const stored = (state.archived || []).length;
+    const gone = rows().length === 0;
+    const toast = document.querySelector(".toast")?.textContent || "";
+    await click(".toast button", "Undo");
+    const back = rows().length === 1;
+    await click('.mail.thread');
+    await click('[aria-label="Archive thread"]');
+    const key = (state.archived || [])[0];
+    data.lanes.lanes[0].lastActivityAt = now + 5 * m; rerender(); await wait();
+    const revived = rows().find((r) => r.text.includes("Quiet work"));
+    const unread = !!revived?.unread;
+    const live = Number(document.querySelector('.quick [data-filter="all"] .n')?.textContent);
+    const ok = hasAct && stored === 1 && gone && /Archived/.test(toast) && back && !!key && !!revived && unread && live === 1;
+    return { ok, detail: JSON.stringify({ hasAct, stored, gone, toast, back, key, revived: !!revived, unread, live }) };
+  },
+  async N06() {
+    const filler = Array.from({ length: 200 }, (_, i) => "old/" + i + "@1");
+    boot({ lanes: [lane({ tabId: "B2", label: "Cap work", checkout: "/r/App", phase: "running" })] }, { archived: filler });
+    await wait();
+    await click(".mail.thread", "Cap work");
+    await click('[aria-label="Archive thread"]');
+    const list = state.archived || [];
+    const ok = list.length === 200 && /Cap work|B2/.test(list[0]) && (window.__rejected || []).length === 0;
+    return { ok, detail: JSON.stringify({ len: list.length, first: list[0], rejected: window.__rejected }) };
+  },
+  async N07() {
+    const asks = [["A1", "First?", 20], ["A2", "Second?", 10]];
+    boot({ lanes: asks.map(([id, q, ago]) => lane({ tabId: id, label: q, checkout: "/r/App", phase: "waiting", lastActivityAt: now - ago * m, ask: { askId: id, question: q, options: ["Yes", "No"] } })) });
+    await wait();
+    const needs = () => Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const start = needs();
+    await click(".mail.thread", "First?");
+    await click(".question footer button", "Skip");
+    const after = needs();
+    const toast = document.querySelector(".toast")?.textContent || "";
+    const next = /Second\?/.test(document.querySelector(".reader h3, .reader .question h3")?.textContent || "");
+    await click(".toast button", "Undo");
+    const restored = needs();
+    const ok = start === 2 && after === 1 && /Skipped/.test(toast) && next && restored === 2 && (state.skipped || []).length === 0;
+    return { ok, detail: JSON.stringify({ start, after, toast, next, restored }) };
+  },
+  async N08() {
+    const cards = [
+      { id: "D1", title: "Publish Ambient", laneTabId: "P1", checkout: "/r/App", column: "done", updatedAt: now - m, note: "Completed: shipped" },
+      { id: "D2", title: "Closed ask", laneTabId: "P2", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick one?\nChoices: A | B\nLane: P2" },
+    ];
+    boot({ lanes: [lane({ tabId: "P1", label: "Publish Ambient", checkout: "/r/App", phase: "waiting", ask: { askId: "z1", question: "Publish?", options: ["Yes", "No"] } })], closed: [lane({ tabId: "P2", label: "Closed ask", checkout: "/r/App", outcome: { kind: "done", at: now - 3 * m } })], cards });
+    await wait();
+    const needs = Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const asking = rows().filter((r) => /Pick one|Publish\?/.test(r.text)).length;
+    return { ok: needs === 0 && asking === 0, detail: JSON.stringify({ needs, asking }) };
+  },
+  async N09() {
+    boot({ lanes: [
+      lane({ tabId: "Q1", label: "Choose", checkout: "/r/App", phase: "waiting", ask: { askId: "q1", question: "Pick a plan?", options: ["A", "B"] } }),
+      lane({ tabId: "Q2", label: "Stop", checkout: "/r/App", phase: "waiting", ask: { askId: "q2", question: "Need permission to publish" } }),
+      lane({ tabId: "Q3", label: "Busy", checkout: "/r/App", phase: "running" }),
+    ] });
+    await wait();
+    const n = (f) => Number(document.querySelector('[data-filter="' + f + '"] .count, [data-filter="' + f + '"] .n')?.textContent || 0);
+    const needs = Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const all = Number(document.querySelector('.quick [data-filter="all"] .n')?.textContent);
+    const types = ["Question", "Review", "Blocker", "FYI"];
+    const sum = types.reduce((s, t) => s + n("type:" + t), 0);
+    const mism = [];
+    for (const t of types) {
+      await click('[data-filter="type:' + t + '"]');
+      if (rows().length !== n("type:" + t)) mism.push(t + ":" + rows().length + "/" + n("type:" + t));
+      await click('[data-filter="type:' + t + '"]');
+    }
+    const q = n("type:Question"), b = n("type:Blocker");
+    return { ok: needs === 2 && all === 3 && sum === 3 && mism.length === 0 && q + b >= needs && q >= 1, detail: JSON.stringify({ needs, all, sum, q, b, mism }) };
+  },
+  async N10() {
+    boot({ lanes: [
+      lane({ tabId: "R1", label: "App work", checkout: "/r/App", phase: "waiting", ask: { askId: "r1", question: "Ship?", options: ["Y", "N"] } }),
+      lane({ tabId: "R2", label: "Mito work", checkout: "/r/Mito", phase: "running" }),
+      lane({ tabId: "R3", label: "Mito more", checkout: "/r/Mito", phase: "running" }),
+    ] }, {}, { quick: "needs" });
+    await wait();
+    const chips = [...document.querySelectorAll('.quick [data-filter^="place:"]')].map((c) => ({ f: c.dataset.filter, n: Number(c.querySelector(".n").textContent) }));
+    const bad = [];
+    for (const c of chips) {
+      document.querySelector('.quick [data-filter="' + c.f + '"]').click(); await wait();
+      if (rows().length !== c.n) bad.push(c.f + ":" + c.n + "/" + rows().length);
+      document.querySelector('.quick [data-filter="' + c.f + '"]').click(); await wait();
+    }
+    return { ok: chips.length >= 2 && bad.length === 0 && chips.every((c) => c.n > 0), detail: JSON.stringify({ chips, bad }) };
+  },
+  async N11() {
+    boot({ lanes: [lane({ tabId: "K1", label: "Changing", checkout: "/r/App", phase: "waiting", ask: { askId: "k1", question: "Go?", options: ["Yes", "No"] } })] });
+    await wait();
+    await click(".mail.thread");
+    await click(".question input[type=radio]");
+    data.lanes.lanes[0].ask = { askId: "k1", question: "Go now instead?", options: ["Yes", "No"] }; rerender(); await wait();
+    const alert1 = byText('[role=alert]', "question changed");
+    const reopen = alert1 && [...alert1.parentElement.querySelectorAll("button")].find((b) => /Reopen/.test(b.textContent));
+    reopen?.click(); await wait();
+    const alert2 = byText('[role=alert]', "question changed");
+    const text = document.querySelector(".reader .question h3")?.textContent || "";
+    return { ok: !!reopen && !alert2 && /Go now instead/.test(text), detail: JSON.stringify({ reopen: !!reopen, alert2: !!alert2, text }) };
+  },
+  async R01() {
+    const mkAsk = (options) => ({ askId: "k1", question: "Go?", options });
+    boot({ lanes: [lane({ tabId: "K1", label: "Stale picks", checkout: "/r/App", phase: "waiting", ask: mkAsk(["Yes", "No"]) })] });
+    await wait();
+    await click(".mail.thread");
+    await click(".question input[type=radio]");
+    data.lanes.lanes[0].ask = mkAsk(["Cancel", "Wait"]); rerender(); await wait();
+    const reopen = byText(".notice button", "Reopen");
+    reopen?.click(); await wait();
+    const left = document.querySelector('.reader textarea[aria-label="Your reply"]')?.value || "";
+    const checked = document.querySelectorAll(".question input[type=radio]:checked").length;
+    await click(".question input[type=radio]");
+    await click(".send");
+    const sent = [...(window.__intents || [])].filter((i) => i.name === "reply").at(-1)?.answer || "";
+    return { ok: !!reopen && left === "" && checked === 0 && /Cancel/.test(sent) && !/Yes/.test(sent), detail: JSON.stringify({ reopen: !!reopen, left, checked, sent }) };
+  },
+  async R02() {
+    const ask = (id, q) => ({ askId: id, question: q, options: ["A", "B"] });
+    const cards = [
+      { id: "W1", title: "First work", laneTabId: "M1", checkout: "/r/App", column: "doing", updatedAt: now - 30 * m, note: "" },
+      { id: "W2", title: "Second work", laneTabId: "M2", checkout: "/r/App", column: "doing", updatedAt: now - 30 * m, note: "" },
+    ];
+    boot({ lanes: [
+      lane({ tabId: "M1", label: "First work", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: ask("o1", "Old one?") }),
+      lane({ tabId: "M2", label: "Second work", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: ask("o2", "Old two?") }),
+    ], cards });
+    await wait();
+    await click(".mail.thread", "First work");
+    await click('[aria-label="Archive thread"]');
+    await click(".mail.thread", "Second work");
+    await click(".question footer button", "Skip");
+    if (document.querySelector(".reader")) await back();
+    const needs = () => Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const before = needs();
+    data.lanes.lanes[0].ask = ask("n1", "New one?"); data.lanes.lanes[0].lastActivityAt = now - 5 * m;
+    data.lanes.lanes[1].ask = ask("n2", "New two?"); data.lanes.lanes[1].lastActivityAt = now - 4 * m;
+    rerender(); await wait();
+    const after = needs();
+    return { ok: before === 0 && after === 2, detail: JSON.stringify({ before, after }) };
+  },
+  async R03() {
+    boot({ lanes: [
+      lane({ tabId: "RA", label: "Alpha work", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+      lane({ tabId: "RB", label: "Bravo work", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] }, { layout: "Split" });
+    await wait();
+    await click(".mail.thread", "Alpha work");
+    const b = byText(".mail.thread", "Bravo work");
+    b.focus();
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait();
+    const stored = state.archived || [];
+    const left = rows().map((r) => r.text);
+    return { ok: stored.length === 1 && /RB/.test(stored[0]) && left.some((x) => x.includes("Alpha")) && !left.some((x) => x.includes("Bravo")), detail: JSON.stringify({ stored, left: left.length }) };
+  },
+  async R04() {
+    boot({ lanes: [lane({ tabId: "SK", label: "Only ask", checkout: "/r/App", phase: "waiting", ask: { askId: "s1", question: "Only?", options: ["A", "B"] } })] }, { grouping: "messages" }, { quick: "needs" });
+    await wait();
+    const shown = () => document.querySelectorAll(".mail").length;
+    const needs = () => Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const before = [shown(), needs()];
+    await click(".mail");
+    await click(".question footer button", "Skip");
+    if (document.querySelector(".reader")) await back();
+    const after = [shown(), needs()];
+    return { ok: before[0] === 1 && before[1] === 1 && after[0] === 0 && after[1] === 0, detail: JSON.stringify({ before, after }) };
+  },
+  async R05() {
+    boot({ lanes: [
+      lane({ tabId: "UA", label: "Archived then new", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+      lane({ tabId: "UB", label: "Needs answer", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: { askId: "u1", question: "Pick?", options: ["A", "B"] } }),
+    ] });
+    await wait();
+    await click(".mail.thread", "Archived then new");
+    await click('[aria-label="Archive thread"]');
+    data.lanes.lanes[0].lastActivityAt = now - 2 * m; rerender(); await wait();
+    const unreadBefore = rows().filter((r) => r.unread).length;
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    const unreadAfter = rows().filter((r) => r.unread).length;
+    return { ok: unreadBefore === 2 && unreadAfter === 0 && (state.archived || []).length === 0, detail: JSON.stringify({ unreadBefore, unreadAfter, archived: state.archived }) };
+  },
+  async R06() {
+    const mk = (extra) => boot({ lanes: [
+      lane({ tabId: "EA", label: "Live A", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+      lane({ tabId: "EB", label: "Live B", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] }, extra);
+    mk({}); await wait();
+    await click(".mail.thread", "Live A");
+    await click('[aria-label="Archive thread"]');
+    const entryA = state.archived[0];
+    render(null, document.getElementById("app"));
+    const stale = Array.from({ length: 199 }, (_, i) => "gone/" + i + "@1#0");
+    mk({ archived: [...stale, entryA] }); await wait();
+    const hiddenA = !rows().some((r) => r.text.includes("Live A"));
+    await click(".mail.thread", "Live B");
+    await click('[aria-label="Archive thread"]');
+    const keptA = (state.archived || []).includes(entryA) && state.archived.length === 200;
+    await click(".toast button", "Undo");
+    const stillA = (state.archived || []).includes(entryA);
+    const hiddenAfter = !rows().some((r) => r.text.includes("Live A")) && rows().some((r) => r.text.includes("Live B"));
+    return { ok: hiddenA && keptA && stillA && hiddenAfter, detail: JSON.stringify({ hiddenA, keptA, stillA, hiddenAfter, n: state.archived?.length }) };
+  },
+  async R07() {
+    const cards = [{ id: "CS", title: "Split work", laneTabId: "S1", checkout: "/r/App", column: "doing", updatedAt: now - 30 * m, note: "Lane: S2" }];
+    boot({ lanes: [
+      lane({ tabId: "S1", label: "One", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+      lane({ tabId: "S2", label: "Two", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+    ], cards });
+    await wait();
+    const splitTwo = async () => {
+      const msg = [...document.querySelectorAll(".conversation .message")].find((n) => n.querySelector("header b")?.textContent === "Two");
+      [...msg.querySelectorAll("button")].find((b) => /Split lane/.test(b.textContent)).click(); await wait();
+    };
+    await click(".mail.thread");
+    await splitTwo();
+    await back();
+    await click(".mail.thread", "Two");
+    await click('[aria-label="Archive thread"]');
+    await click(".mail.thread");
+    await click(".conversation .split button", "Rejoin");
+    await splitTwo();
+    await back();
+    const archived = Number(byText(".nav", "Archived")?.querySelector(".count")?.textContent);
+    return { ok: archived === 0 && rows().length === 2, detail: JSON.stringify({ archived, rows: rows().length }) };
+  },
+  async R08() {
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try {
+      boot({ lanes: [lane({ tabId: "NV", label: "Behind sheet", checkout: "/r/App", phase: "running" })] });
+      await wait();
+      const btn = document.querySelector(".navBtn");
+      btn.focus(); btn.click(); await wait();
+      const first = document.querySelector(".navSheet button");
+      first.focus();
+      first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await wait();
+      const inside = !!document.activeElement?.closest(".navSheet");
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait();
+      const archived = (state.archived || []).length;
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait();
+      const closed = !document.querySelector(".navSheet");
+      const back = document.activeElement === document.querySelector(".navBtn");
+      return { ok: inside && archived === 0 && closed && back, detail: JSON.stringify({ inside, archived, closed, back }) };
+    } finally { app.style.width = ""; }
+  },
+  async R09() {
+    boot({ lanes: [lane({ tabId: "RV", label: "Wording", checkout: "/r/App", phase: "waiting", ask: { askId: "v1", question: "Review changes?", options: ["Yes", "No"] } })] });
+    await wait();
+    const n = (f) => Number(document.querySelector('[data-filter="' + f + '"] .n, [data-filter="' + f + '"] .count')?.textContent || 0);
+    const files = n("review"), question = n("type:Question"), review = n("type:Review");
+    return { ok: files === 0 && question === 1 && review === 0, detail: JSON.stringify({ files, question, review }) };
+  },
+  async R10() {
+    boot({ lanes: [
+      lane({ tabId: "PA", label: "App ask", checkout: "/r/App", phase: "waiting", ask: { askId: "p1", question: "App?", options: ["A", "B"] } }),
+      lane({ tabId: "PM", label: "Mito ask", checkout: "/r/Mito", phase: "waiting", ask: { askId: "p2", question: "Mito?", options: ["A", "B"] } }),
+    ] });
+    await wait();
+    document.querySelector('.quick [data-filter^="place:"]').click(); await wait();
+    const n = (f) => Number(document.querySelector('[data-filter="' + f + '"] .n, [data-filter="' + f + '"] .count')?.textContent || 0);
+    const all = n("all"), sum = ["Question", "Review", "Blocker", "FYI"].reduce((s, t) => s + n("type:" + t), 0), shown = rows().length;
+    return { ok: all === 1 && sum === 1 && shown === 1, detail: JSON.stringify({ all, sum, shown }) };
+  },
+  async R11() {
+    boot({ lanes: [
+      lane({ tabId: "FA", label: "First row", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+      lane({ tabId: "FB", label: "Second row", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+      lane({ tabId: "FC", label: "Third row", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+    ] });
+    await wait();
+    const row = byText(".mail.thread", "Second row");
+    row.focus(); row.click(); await wait(200);
+    const home = document.querySelector(".home");
+    const active = document.activeElement;
+    const inPanel = !!active && home.contains(active) && !active.closest(".reader>header");
+    active.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait(500);
+    const stored = state.archived || [];
+    const listShown = !document.querySelector(".reader") && rows().length === 2;
+    const focused = document.activeElement?.dataset?.key || "";
+    const dbg = document.activeElement?.tagName + "." + document.activeElement?.className + "|" + [...document.querySelectorAll(".mail")].map((n) => n.dataset.key).join(",");
+    const toast = !!byText(".toast button", "Undo");
+    const notBack = !document.activeElement?.closest?.(".reader>header");
+    await click(".mail.thread", "First row");
+    const box = document.createElement("textarea"); box.setAttribute("aria-label", "typing"); document.querySelector(".reader").appendChild(box); box.focus();
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait();
+    const typedSafe = (state.archived || []).length === 1;
+    return { ok: inPanel && stored.length === 1 && /FB/.test(stored[0]) && listShown && /FC/.test(focused) && toast && notBack && typedSafe, detail: JSON.stringify({ inPanel, stored, listShown, focused, toast, notBack, typedSafe, dbg }) };
+  },
+  async R12() {
+    boot({ lanes: [
+      lane({ tabId: "M1", label: "Builder work", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 10 * m }),
+      lane({ tabId: "M2", label: "Review lane", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 20 * m }),
+    ] });
+    await wait();
+    for (const label of ["Builder work", "Review lane"]) {
+      await click(".mail.thread", label);
+      await click('[aria-label="Archive thread"]');
+    }
+    const n = (f) => Number(document.querySelector('.quick [data-filter="' + f + '"] .n')?.textContent);
+    const running = n("running"), all = n("all");
+    await click('.quick [data-filter="running"]');
+    const listed = rows().length;
+    return { ok: running === 2 && all === 0 && listed === 2, detail: JSON.stringify({ running, all, listed }) };
+  },
+  async R13() {
+    boot({ lanes: [lane({ tabId: "T1", label: "Progress lane", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 10 * m, todoNow: { text: "Step one" } })] });
+    await wait();
+    await click(".mail.thread", "Progress lane");
+    await click('[aria-label="Archive thread"]');
+    const gone = rows().length === 0;
+    data.lanes.lanes[0].todoNow = { text: "Step two" }; rerender(); await wait();
+    const back1 = rows().find((r) => r.text.includes("Progress lane"));
+    const unread1 = !!back1?.unread;
+    await click(".mail.thread", "Progress lane");
+    await click('[aria-label="Archive thread"]');
+    data.lanes.lanes[0].now = { title: "Running the tests" }; rerender(); await wait();
+    const back2 = rows().find((r) => r.text.includes("Progress lane"));
+    return { ok: gone && unread1 && !!back2 && back2.unread, detail: JSON.stringify({ gone, unread1, back2: !!back2 }) };
+  },
+  async R14() {
+    const cards = [{ id: "RC", title: "Linked work", laneTabId: "N1", checkout: "/r/Mito", column: "doing", updatedAt: now - 30 * m, note: "" }];
+    boot({ lanes: [lane({ tabId: "N1", label: "Linked work", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 30 * m })], cards });
+    await wait();
+    await click(".mail.thread", "Linked work");
+    await click('[aria-label="Archive thread"]');
+    const gone = rows().length === 0;
+    data.board.cards[0].note = "Lane: N2";
+    data.lanes.lanes.push(lane({ tabId: "N2", label: "Review lane", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 40 * m }));
+    rerender(); await wait();
+    const back = rows().find((r) => r.text.includes("Linked work") || r.text.includes("Review lane"));
+    return { ok: gone && !!back && back.unread, detail: JSON.stringify({ gone, back: !!back, unread: back?.unread, rows: rows().length }) };
+  },
+  async R15() {
+    boot({ lanes: [
+      lane({ tabId: "J1", label: "App ask", checkout: "/r/App", phase: "waiting", ask: { askId: "j1", question: "App?", options: ["A", "B"] } }),
+      lane({ tabId: "J2", label: "Mito run", checkout: "/r/Mito", phase: "running" }),
+      lane({ tabId: "J3", label: "Recall run", checkout: "/r/Recall", phase: "running" }),
+      lane({ tabId: "J4", label: "Docs run", checkout: "/r/Docs", phase: "running" }),
+    ] });
+    await wait();
+    await click(".mail.thread", "Mito run");
+    await click('[aria-label="Archive thread"]');
+    const chips = [...document.querySelectorAll('.quick [data-filter^="place:"]')].map((c) => ({ f: c.dataset.filter, n: Number(c.querySelector(".n").textContent) }));
+    const bad = [];
+    for (const c of chips) {
+      document.querySelector('.quick [data-filter="' + c.f + '"]').click(); await wait();
+      if (rows().length !== c.n) bad.push(c.f + ":" + c.n + "/" + rows().length);
+      document.querySelector('.quick [data-filter="' + c.f + '"]').click(); await wait();
+    }
+    const names = chips.map((c) => c.f).sort().join(",");
+    return { ok: chips.length === 4 && /Mito/.test(names) && bad.length === 0, detail: JSON.stringify({ chips, bad }) };
+  },
+  async R02b() {
+    const mk = (first) => ({ askId: "e1", question: "Rate it?", options: [first, "Keep"] });
+    boot({ lanes: [lane({ tabId: "EM", label: "Emoji ask", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: mk("\u{1F44D}") })] });
+    await wait();
+    await click(".mail.thread", "Emoji ask");
+    await click('[aria-label="Archive thread"]');
+    const gone = rows().length === 0;
+    data.lanes.lanes[0].ask = mk("\u{1F44E}"); rerender(); await wait();
+    const back = rows().length === 1;
+    return { ok: gone && back, detail: JSON.stringify({ gone, back }) };
+  },
+  async R03b() {
+    boot({ lanes: [
+      lane({ tabId: "GA", label: "Alpha msg", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "ga", question: "Alpha msg?", options: ["A", "B"] } }),
+      lane({ tabId: "GB", label: "Bravo msg", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: { askId: "gb", question: "Bravo msg?", options: ["A", "B"] } }),
+    ] }, { layout: "Split", grouping: "messages" });
+    await wait();
+    const msgs = () => [...document.querySelectorAll(".mail")];
+    msgs().find((n) => n.textContent.includes("Alpha msg")).click(); await wait();
+    const b = msgs().find((n) => n.textContent.includes("Bravo msg"));
+    b.focus();
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true })); await wait();
+    const stored = state.archived || [];
+    return { ok: stored.length === 1 && /GB/.test(stored[0]), detail: JSON.stringify({ stored }) };
+  },
+  async R05b() {
+    const mk = (id, q) => ({ askId: id, question: q, options: ["A", "B"] });
+    boot({ lanes: [lane({ tabId: "RK", label: "Ask thread", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: mk("k1", "First?") })] });
+    await wait();
+    await click(".mail.thread", "Ask thread");
+    await click('[aria-label="Archive thread"]');
+    data.lanes.lanes[0].ask = mk("k2", "Second?"); data.lanes.lanes[0].lastActivityAt = now - 5 * m;
+    state = { ...state, grouping: "messages" }; rerender(); await wait();
+    await click('[aria-label="Message actions"]'); await click(".sheet.actions button", "as read");
+    state = { ...state, grouping: "threads" }; rerender(); await wait();
+    const unread = rows().filter((r) => r.unread).length;
+    return { ok: rows().length === 1 && unread === 0, detail: JSON.stringify({ rows: rows().length, unread, archived: state.archived }) };
+  },
+  async R06b() {
+    const lanes = Array.from({ length: 201 }, (_, i) => lane({ tabId: "X" + i, label: "Work " + i, checkout: "/r/App", phase: "running", lastActivityAt: now - (60 + i) * m }));
+    const seed = Array.from({ length: 200 }, (_, i) => "/r/App/X" + i + "@" + (now - 30 * m));
+    boot({ lanes }, { archived: seed });
+    await wait(300);
+    data.lanes.lanes[0].lastActivityAt = now - 1 * m; rerender(); await wait(300);
+    const revived = rows().some((r) => r.text.includes("Work 0"));
+    await click(".mail.thread", "Work 200");
+    await click('[aria-label="Archive thread"]');
+    const oldest = "/r/App/X199@" + (now - 30 * m);
+    const kept = (state.archived || []).includes(oldest);
+    const hidden = !rows().some((r) => r.text.includes("Work 199"));
+    await click(".toast button", "Undo");
+    const hiddenAfter = !rows().some((r) => r.text.includes("Work 199"));
+    return { ok: revived && kept && hidden && hiddenAfter && state.archived.length <= 200, detail: JSON.stringify({ revived, kept, hidden, hiddenAfter, n: state.archived?.length }) };
+  },
+  async R08b() {
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try {
+      boot({ lanes: [lane({ tabId: "UU", label: "Read thread", checkout: "/r/App", phase: "running" })] });
+      await wait();
+      await click(".mail.thread", "Read thread");
+      await back();
+      const btn = document.querySelector(".navBtn");
+      btn.focus(); btn.click(); await wait();
+      const first = document.querySelector(".navSheet button");
+      first.focus();
+      first.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true })); await wait();
+      const open = !!document.querySelector(".navSheet");
+      const unread = rows().filter((r) => r.unread).length;
+      return { ok: open && unread === 0, detail: JSON.stringify({ open, unread }) };
+    } finally { app.style.width = ""; }
+  },
+  async R10b() {
+    boot({ lanes: [
+      lane({ tabId: "QA", label: "App ask", checkout: "/r/App", phase: "waiting", ask: { askId: "p1", question: "App?", options: ["A", "B"] } }),
+      lane({ tabId: "QM", label: "Mito ask", checkout: "/r/Mito", phase: "waiting", ask: { askId: "p2", question: "Mito?", options: ["A", "B"] } }),
+    ] });
+    await wait();
+    document.querySelector('.quick [data-filter^="place:"]').click(); await wait();
+    const n = Number(document.querySelector('.quick [data-filter="all"] .n').textContent);
+    await click('.quick [data-filter="all"]');
+    const shown = rows().length;
+    return { ok: n === shown, detail: JSON.stringify({ n, shown }) };
+  },
+  async B01() {
+    const ask = (id, q) => ({ askId: id, question: q, options: ["A", "B"] });
+    boot({ lanes: [
+      lane({ tabId: "B1", label: "Ask one", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: ask("b1", "One?") }),
+      lane({ tabId: "B2", label: "Ask two", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: ask("b2", "Two?") }),
+      lane({ tabId: "B3", label: "Runner", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+    ] });
+    await wait();
+    await click('.quick [data-filter="needs"]');
+    await click(".selectAll .pick");
+    const cnt = document.querySelector(".bulk .cnt")?.textContent || "";
+    const head = document.querySelector(".selectAll .pick")?.getAttribute("aria-checked");
+    await click('.bulk [aria-label="Archive selected"]');
+    await click('.quick [data-filter="all"]');
+    const left = rows().map((r) => r.text);
+    return { ok: /^2 selected/.test(cnt) && head === "true" && left.length === 1 && left[0].includes("Runner"), detail: JSON.stringify({ cnt, head, left }) };
+  },
+  async B02() {
+    boot({ lanes: [
+      lane({ tabId: "C1", label: "Run one", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+      lane({ tabId: "C2", label: "Run two", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+      lane({ tabId: "C3", label: "Run three", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+    ] });
+    await wait();
+    const all = () => Number(document.querySelector('.quick [data-filter="all"] .n')?.textContent);
+    const archivedN = () => Number(byText(".nav", "Archived")?.querySelector(".count")?.textContent);
+    const start = [all(), archivedN()];
+    const picks = [...document.querySelectorAll(".threadRow .pick")];
+    picks[0].click(); await wait(); picks[1].click(); await wait();
+    await click('.bulk [aria-label="Archive selected"]');
+    const mid = [all(), archivedN(), rows().length, document.querySelectorAll(".toast").length, !!document.querySelector(".bulk")];
+    const toast = document.querySelector(".toast")?.textContent || "";
+    await click(".toast button", "Undo");
+    const end = [all(), archivedN(), rows().length];
+    return { ok: start[0] === 3 && start[1] === 0 && mid[0] === 1 && mid[1] === 2 && mid[2] === 1 && mid[3] === 1 && !mid[4] && /Archived 2/.test(toast) && end[0] === 3 && end[1] === 0 && end[2] === 3, detail: JSON.stringify({ start, mid, toast, end }) };
+  },
+  async B03() {
+    boot({ lanes: [
+      lane({ tabId: "D1", label: "Ask one", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "d1", question: "One?", options: ["A", "B"] } }),
+      lane({ tabId: "D2", label: "Ask two", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: { askId: "d2", question: "Two?", options: ["A", "B"] } }),
+    ] });
+    await wait();
+    const n = (sel) => Number(document.querySelector(sel)?.textContent || 0);
+    const counts = () => [n('[data-filter="unread"] .count'), n(".nav.inbox .count"), rows().filter((r) => r.unread).length];
+    const before = counts();
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Mark read"]');
+    const read = counts();
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Mark unread"]');
+    const unread = counts();
+    return { ok: before.every((x) => x === 2) && read.every((x) => x === 0) && unread.every((x) => x === 2), detail: JSON.stringify({ before, read, unread }) };
+  },
+  async B04() {
+    boot({ lanes: [
+      lane({ tabId: "V1", label: "Ask view", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "v1", question: "View?", options: ["A", "B"] } }),
+      lane({ tabId: "V2", label: "Runner view", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] });
+    await wait();
+    document.querySelector(".threadRow .pick").click(); await wait();
+    const picked = !!document.querySelector(".bulk");
+    await click('.quick [data-filter="running"]');
+    const afterFilter = !!document.querySelector(".bulk");
+    await click('.quick [data-filter="all"]');
+    document.querySelector(".threadRow .pick").click(); await wait();
+    const again = !!document.querySelector(".bulk");
+    await click(".nav", "Decisions");
+    await click(".nav", "Inbox");
+    const afterView = !!document.querySelector(".bulk");
+    return { ok: picked && !afterFilter && again && !afterView, detail: JSON.stringify({ picked, afterFilter, again, afterView }) };
+  },
+  async B05() {
+    boot({ lanes: ["E1", "E2", "E3", "E4"].map((id, i) => lane({ tabId: id, label: "Row " + id, checkout: "/r/App", phase: "running", lastActivityAt: now - (10 + i) * m })) });
+    await wait();
+    const key = (i) => document.querySelectorAll(".threadRow .mail")[i];
+    const picked = () => [...document.querySelectorAll(".threadRow .pick")].map((p) => p.getAttribute("aria-checked") === "true");
+    key(1).focus();
+    key(1).dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true })); await wait();
+    const afterX = picked();
+    const pk = document.querySelectorAll(".threadRow .pick");
+    pk[3].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })); await wait();
+    const afterShift = picked();
+    document.querySelector(".home").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait();
+    const afterEsc = picked();
+    const s = document.querySelector(".searchBox input");
+    s.focus(); s.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true })); await wait();
+    const typed = picked().some(Boolean);
+    return { ok: afterX.join() === "false,true,false,false" && afterShift.join() === "false,true,true,true" && afterEsc.every((x) => !x) && !typed, detail: JSON.stringify({ afterX, afterShift, afterEsc, typed }) };
+  },
+  async B06() {
+    boot({ lanes: [lane({ tabId: "F1", label: "Run", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m })] });
+    await wait();
+    await click(".mail.thread");
+    const probe = () => {
+      const b = document.querySelector('.reader [aria-label="Archive thread"]');
+      const lbl = b.querySelector(".lbl"), ico = b.querySelector(".ico");
+      return { lbl: getComputedStyle(lbl).display !== "none", ico: getComputedStyle(ico).display !== "none", aria: b.getAttribute("aria-label"), title: !!b.title };
+    };
+    const both = probe();
+    state = { ...state, actions: "icons" }; rerender(); await wait();
+    const icons = probe();
+    state = { ...state, actions: "text" }; rerender(); await wait();
+    const text = probe();
+    const app = document.getElementById("app");
+    app.style.width = "345px"; await wait(200);
+    let narrow;
+    try { await click(".reader header button", "Back"); } catch (e) {}
+    await click(".mail.thread");
+    narrow = probe();
+    app.style.width = "";
+    await wait();
+    const ok = both.lbl && both.ico && !icons.lbl && icons.ico && icons.aria === "Archive thread" && icons.title && text.lbl && !text.ico && !narrow.lbl && narrow.ico;
+    return { ok, detail: JSON.stringify({ both, icons, text, narrow }) };
+  },
+  async B07() {
+    const app = document.getElementById("app");
+    boot({ lanes: [lane({ tabId: "G1", label: "Run", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m })] });
+    await wait();
+    await click(".nav", "Settings");
+    const legend = byText("legend", "Action buttons");
+    const radios = legend ? [...legend.parentElement.querySelectorAll("input[type=radio]")] : [];
+    const labels = radios.map((r) => r.parentElement.textContent);
+    const defaultOn = radios.findIndex((r) => r.checked);
+    radios[2]?.click(); await wait();
+    const stored = state.actions;
+    await click(".nav", "Inbox");
+    document.querySelector(".threadRow .pick").click(); await wait();
+    const b = document.querySelector('.bulk [aria-label="Mark unread"]');
+    const lblHidden = getComputedStyle(b.querySelector(".lbl")).display === "none";
+    const tip = !!b.title;
+    return { ok: radios.length === 3 && defaultOn === 1 && /Text only/.test(labels[0]) && /Icons only/.test(labels[2]) && stored === "icons" && lblHidden && tip, detail: JSON.stringify({ labels, defaultOn, stored, lblHidden, tip }) };
+  },
+  async B08() {
+    boot({ lanes: [
+      lane({ tabId: "H1", label: "Archive me one", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+      lane({ tabId: "H2", label: "Archive me two", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] });
+    await wait();
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Archive selected"]');
+    await click(".nav", "Archived");
+    const inView = rows().length;
+    await click(".selectAll .pick");
+    const hasMove = !!document.querySelector('.bulk [aria-label="Move to Inbox"]');
+    const noArchive = !document.querySelector('.bulk [aria-label="Archive selected"]');
+    await click('.bulk [aria-label="Move to Inbox"]');
+    const archivedLeft = rows().length;
+    await click(".toast button", "Undo");
+    const undone = rows().length;
+    await click(".nav", "Inbox");
+    const skipOff = (() => { document.querySelector(".threadRow .pick")?.click(); return null; })();
+    await wait();
+    const inboxRows = rows().length;
+    return { ok: inView === 2 && hasMove && noArchive && archivedLeft === 0 && undone === 2 && inboxRows === 0, detail: JSON.stringify({ inView, hasMove, noArchive, archivedLeft, undone, inboxRows }) };
+  },
+  async B09() {
+    const ask = (id) => ({ askId: id, question: id + "?", options: ["A", "B"] });
+    boot({ lanes: [
+      lane({ tabId: "S1", label: "Ask s1", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: ask("s1") }),
+      lane({ tabId: "S2", label: "Run s2", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] });
+    await wait();
+    const needs = () => Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const picks = [...document.querySelectorAll(".threadRow .pick")];
+    const runner = picks[picks.length - 1];
+    runner.click(); await wait();
+    const off = document.querySelector('.bulk [aria-label="Skip"]')?.disabled;
+    runner.click(); await wait();
+    await click(".selectAll .pick");
+    const before = needs();
+    await click('.bulk [aria-label="Skip"]');
+    const after = needs();
+    await click(".toast button", "Undo");
+    return { ok: off === true && before === 1 && after === 0 && needs() === 1, detail: JSON.stringify({ off, before, after, restored: needs() }) };
+  },
+  async R02c() {
+    const mk = (options) => ({ askId: "s1", question: "Slash?", options });
+    boot({ lanes: [lane({ tabId: "SL", label: "Slash ask", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: mk(["A/B", "C"]) })] });
+    await wait();
+    await click(".mail.thread", "Slash ask");
+    await click('[aria-label="Archive thread"]');
+    const gone = rows().length === 0;
+    data.lanes.lanes[0].ask = mk(["A", "B/C"]); rerender(); await wait();
+    return { ok: gone && rows().length === 1, detail: JSON.stringify({ gone, rows: rows().length }) };
+  },
+  async B10() {
+    boot({ lanes: [
+      lane({ tabId: "Z1", label: "Visible ask", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "z1", question: "Z?", options: ["A", "B"] } }),
+      lane({ tabId: "Z2", label: "Hidden runner", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] }, { fold: [...base.fold, "running"] });
+    await wait();
+    await click(".selectAll .pick");
+    const cnt = document.querySelector(".bulk .cnt")?.textContent || "";
+    await click('.bulk [aria-label="Archive selected"]');
+    const all = Number(document.querySelector('.quick [data-filter="all"] .n')?.textContent);
+    return { ok: /^1 selected/.test(cnt) && (state.archived || []).length === 1 && all === 1, detail: JSON.stringify({ cnt, archived: state.archived, all }) };
+  },
+  async B11() {
+    const ask = (id) => ({ askId: id, question: id + "?", options: ["A", "B"] });
+    boot({ lanes: [
+      lane({ tabId: "UA", label: "Ask A", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: ask("a") }),
+      lane({ tabId: "UB", label: "Ask B", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: ask("b") }),
+    ] });
+    await wait();
+    byText(".threadRow", "Ask A").querySelector(".pick").click(); await wait();
+    await click('.bulk [aria-label="Mark read"]');
+    await click(".mail.thread", "Ask B");
+    await back();
+    await click(".toast button", "Undo");
+    const a = rows().find((r) => r.text.includes("Ask A")), b = rows().find((r) => r.text.includes("Ask B"));
+    return { ok: !!a?.unread && !b?.unread, detail: JSON.stringify({ a: a?.unread, b: b?.unread }) };
+  },
+  async B12() {
+    const lanes = Array.from({ length: 201 }, (_, i) => lane({ tabId: "Y" + i, label: "Batch " + i, checkout: "/r/App", phase: "running", lastActivityAt: now - (10 + i) * m }));
+    boot({ lanes });
+    await wait(300);
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Archive selected"]');
+    const toast = document.querySelector(".toast")?.textContent || "";
+    const stored = (state.archived || []).length;
+    const left = document.querySelectorAll('.threadRow .pick[aria-checked="true"]').length;
+    return { ok: stored === 200 && /200 of 201/.test(toast) && left === 1 && rows().length === 1, detail: JSON.stringify({ stored, toast, left, rows: rows().length }) };
+  },
+  async B13() {
+    const lanes = Array.from({ length: 101 }, (_, i) => lane({ tabId: "W" + i, label: "Read " + i, checkout: "/r/App", phase: "running", lastActivityAt: now - (10 + i) * m }));
+    boot({ lanes });
+    await wait(300);
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Mark unread"]');
+    const toast = document.querySelector(".toast")?.textContent || "";
+    const unread = rows().filter((r) => r.unread).length;
+    const left = document.querySelectorAll('.threadRow .pick[aria-checked="true"]').length;
+    return { ok: unread === 100 && /100 of 101/.test(toast) && left === 1, detail: JSON.stringify({ unread, toast, left }) };
+  },
+  async B14() {
+    boot({ lanes: [lane({ tabId: "RN", label: "Runner", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m })] });
+    await wait();
+    await click(".mail.thread", "Runner");
+    await click('[aria-label="Archive thread"]');
+    await click('.quick [data-filter="running"]');
+    await click(".selectAll .pick");
+    const archive = document.querySelector('.bulk [aria-label="Archive selected"]');
+    const move = document.querySelector('.bulk [aria-label="Move to Inbox"]');
+    const archiveOk = !archive || archive.disabled;
+    move?.click(); await wait();
+    const inInbox = (state.archived || []).length === 0;
+    return { ok: archiveOk && !!move && inInbox, detail: JSON.stringify({ archive: !!archive, move: !!move, inInbox }) };
+  },
+  async B15() {
+    boot({ lanes: [
+      lane({ tabId: "K1", label: "Ask one", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "k1", question: "One?", options: ["A", "B"] } }),
+      lane({ tabId: "K2", label: "Ask two", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: { askId: "k2", question: "Two?", options: ["A", "B"] } }),
+    ] });
+    await wait();
+    const s = document.querySelector(".searchBox input");
+    s.value = "Ask"; s.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    await click(".selectAll .pick");
+    const sel = document.querySelector(".bulk .cnt")?.textContent || "";
+    const box = document.querySelector(".searchBox input");
+    box.focus();
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait();
+    const value = document.querySelector(".searchBox input")?.value;
+    const keptPicks = document.querySelectorAll('.threadRow .pick[aria-checked="true"]').length;
+    return { ok: /^2 selected/.test(sel) && value === "" && keptPicks === 2, detail: JSON.stringify({ sel, value, keptPicks }) };
+  },
+  async R02d() {
+    const hashOf = (v) => { let h = 2166136261; for (const ch of v) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
+    const mk = (options) => ({ askId: "s1", question: "Slash?", options });
+    const at = now - 10 * m;
+    const legacy = "/r/App/SL@" + at + "#" + hashOf("SL:s1:Slash?|A/B/C") + "#" + hashOf("SL:s1:Slash?|0||A/B/C").slice(0, 5);
+    boot({ lanes: [lane({ tabId: "SL", label: "Slash ask", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: mk(["A/B", "C"]) })] }, { archived: [legacy] });
+    await wait(300);
+    const hidden = rows().length === 0;
+    const upgraded = (state.archived || []).some((e) => e.includes("#2:"));
+    data.lanes.lanes[0].ask = mk(["A", "B/C"]); rerender(); await wait();
+    return { ok: hidden && upgraded && rows().length === 1, detail: JSON.stringify({ hidden, upgraded, rows: rows().length, archived: state.archived }) };
+  },
+  async B11b() {
+    const mk = (i) => lane({ tabId: "Q" + i, label: "Ask " + i, checkout: "/r/App", phase: "waiting", lastActivityAt: now - (10 + i) * m, ask: { askId: "q" + i, question: "Q" + i + "?", options: ["A", "B"] } });
+    boot({ lanes: Array.from({ length: 200 }, (_, i) => mk(i)) });
+    await wait(300);
+    await click(".selectAll .pick");
+    await click('.bulk [aria-label="Mark read"]');
+    const afterAll = rows().filter((r) => r.unread).length;
+    data.lanes.lanes.push(mk(200)); rerender(); await wait(300);
+    byText(".threadRow", "Ask 200").querySelector(".pick").click(); await wait();
+    await click('.bulk [aria-label="Mark read"]');
+    await click(".toast button", "Undo");
+    const unread = rows().filter((r) => r.unread).map((r) => r.text.slice(0, 30));
+    return { ok: afterAll === 0 && unread.length === 1 && /Ask 200/.test(unread[0]), detail: JSON.stringify({ afterAll, unread }) };
+  },
+  async R02e() {
+    const hashOf = (v) => { let h = 2166136261; for (const ch of v) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
+    const mk = (options) => ({ askId: "s1", question: "Slash?", options });
+    const at = now - 10 * m;
+    const sig = hashOf("SL:s1:Slash?|A/B/C");
+    const legacyArchive = "/r/App/SL@" + at + "#" + sig + "#" + hashOf("SL:s1:Slash?|0||A/B/C").slice(0, 5);
+    const legacySkip = "/r/App/SL@" + at + "#" + sig;
+    const start = (extra) => boot({ lanes: [lane({ tabId: "SL", label: "Slash ask", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: mk(["Different", "C"]) })] }, extra);
+    start({ archived: [legacyArchive] }); await wait(300);
+    const visibleFirst = rows().length === 1;
+    data.lanes.lanes[0].ask = mk(["A", "B/C"]); rerender(); await wait(300);
+    const stillVisible = rows().length === 1;
+    const noStamp = (state.archived || []).length === 0;
+    render(null, document.getElementById("app"));
+    start({ skipped: [legacySkip] }); await wait(300);
+    const needs = () => Number(document.querySelector('.quick [data-filter="needs"] .n')?.textContent);
+    const needsFirst = needs();
+    data.lanes.lanes[0].ask = mk(["A", "B/C"]); rerender(); await wait(300);
+    const needsAfter = needs();
+    return { ok: visibleFirst && stillVisible && noStamp && needsFirst === 1 && needsAfter === 1 && (state.skipped || []).length === 0, detail: JSON.stringify({ visibleFirst, stillVisible, noStamp, needsFirst, needsAfter, skipped: state.skipped }) };
+  },
+  async R16() {
+    const hashOf = (v) => { let h = 2166136261; for (const ch of v) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
+    const at = now - 10 * m;
+    const legacy = "/r/App/SL@" + at + "#" + hashOf("SL:s1:Slash?|A/B/C") + "#" + hashOf("SL:s1:Slash?|0||A/B/C").slice(0, 5);
+    boot({ lanes: [lane({ tabId: "SL", label: "Slash ask", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: { askId: "s1", question: "Slash?", options: ["Different", "C"] } })] }, { archived: [legacy], seen: ["SL:s1:Slash?@" + at] });
+    await wait(300);
+    const unread = rows()[0]?.unread === true;
+    const retired = (state.archived || []).length === 0;
+    await click(".mail.thread");
+    await back();
+    const after = rows()[0]?.unread === false;
+    return { ok: unread && retired && after, detail: JSON.stringify({ unread, retired, after, unreadState: state.unread }) };
+  },
+  async R16b() {
+    const hashOf = (v) => { let h = 2166136261; for (const ch of v) h = Math.imul(h ^ ch.codePointAt(0), 16777619); return (h >>> 0).toString(36); };
+    const at = now - 10 * m;
+    const legacy = "/r/App/SL@" + at + "#" + hashOf("SL:s1:Slash?|A/B/C") + "#" + hashOf("SL:s1:Slash?|0||A/B/C").slice(0, 5);
+    const others = Array.from({ length: 100 }, (_, i) => "other/" + i);
+    boot({ lanes: [lane({ tabId: "SL", label: "Slash ask", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: { askId: "s1", question: "Slash?", options: ["Different", "C"] } })] }, { archived: [legacy], seen: ["SL:s1:Slash?@" + at], unread: others });
+    await wait(300);
+    const unread = rows()[0]?.unread === true;
+    const kept = (state.unread || []).length === 100 && others.every((k) => state.unread.includes(k));
+    await wait(300);
+    const stillUnread = rows()[0]?.unread === true;
+    await click(".mail.thread");
+    await back();
+    const after = rows()[0]?.unread === false && (state.archived || []).length === 0;
+    return { ok: unread && kept && stillUnread && after, detail: JSON.stringify({ unread, kept, stillUnread, after, archived: state.archived }) };
+  },
+  async R17() {
+    const at = now - 10 * m;
+    const others = Array.from({ length: 100 }, (_, i) => "other/" + i);
+    const absent = Array.from({ length: 199 }, (_, i) => "gone/" + i + "@1#0");
+    const marker = "/r/App/SL@-1#r";
+    boot({ lanes: [
+      lane({ tabId: "SL", label: "Revived ask", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: { askId: "s1", question: "Slash?", options: ["A", "B"] } }),
+      lane({ tabId: "RB", label: "Plain runner", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+    ] }, { archived: [...absent, marker], seen: ["SL:s1:Slash?@" + at], unread: others });
+    await wait(300);
+    const before = rows().find((r) => r.text.includes("Revived ask"))?.unread === true;
+    await click(".mail.thread", "Plain runner");
+    await click('[aria-label="Archive thread"]');
+    const list = state.archived || [];
+    const kept = list.includes(marker) && list.some((e) => /RB/.test(e)) && list.length <= 200;
+    const unread = rows().find((r) => r.text.includes("Revived ask"))?.unread === true;
+    return { ok: before && kept && unread, detail: JSON.stringify({ before, kept, unread, n: list.length }) };
+  },
+  async R18() {
+    const at = now - 10 * m;
+    const marker = "/r/App/SL@-1#r";
+    boot({ lanes: [lane({ tabId: "SL", label: "Revived row", checkout: "/r/App", phase: "waiting", lastActivityAt: at, ask: { askId: "s1", question: "Slash?", options: ["A", "B"] } })] }, { archived: [marker], seen: ["SL:s1:Slash?@" + at] });
+    await wait(300);
+    const before = rows()[0]?.unread === true;
+    await click(".threadRow .rowAct");
+    const gone = rows().length === 0;
+    await click(".toast button", "Undo");
+    const unread = rows()[0]?.unread === true;
+    const back = (state.archived || []).includes(marker) && (state.archived || []).length === 1;
+    return { ok: before && gone && unread && back, detail: JSON.stringify({ before, gone, unread, back, archived: state.archived }) };
+  },
+  async C01() {
+    boot({ vars: {}, lanes: [lane({ tabId: "V1", label: "Plain run", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    const health = document.querySelector(".health")?.textContent || "";
+    return { ok: /Mito/.test(health), detail: JSON.stringify({ health }) };
+  },
+  async C02() {
+    const cards = [{ id: "VC", title: "Notice card", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "Notice: " + iso(now - m) + " Heads up - something changed" }];
+    boot({ vars: { AGENT_NAME: "Echo", BOARD_NOTES: "on" }, cards }, { grouping: "messages" });
+    await wait();
+    const health = document.querySelector(".health")?.textContent || "";
+    const body = document.querySelector(".threads")?.textContent || "";
+    return { ok: /Echo/.test(health) && !/Mito/.test(health) && /Updates from Echo/.test(body) && !/Mito/.test(body), detail: JSON.stringify({ health, body: body.slice(0, 120) }) };
+  },
+  async C03() {
+    boot({ vars: { AGENT_NAME: "   " }, lanes: [lane({ tabId: "V3", label: "Plain run", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    const health = document.querySelector(".health")?.textContent || "";
+    return { ok: /Mito/.test(health), detail: JSON.stringify({ health }) };
+  },
+  async D01() {
+    boot({ lanes: [lane({ tabId: "ED", label: "Ed work", checkout: "/r/App", phase: "waiting", ask: { askId: "e1", question: "Ed needs you to pick?", options: ["A", "B"] } })] });
+    await wait();
+    const text = document.querySelector(".threads")?.textContent || "";
+    await click(".mail.thread");
+    const reader = document.querySelector(".reader")?.textContent || "";
+    return { ok: /Ed needs you to pick/.test(text) && /Ed needs you to pick/.test(reader), detail: JSON.stringify({ text: text.slice(0, 100) }) };
+  },
+  async D02() {
+    boot({ lanes: [
+      lane({ tabId: "IR", label: "Receipts", checkout: "/r/App", phase: "waiting", ask: { askId: "i1", question: "inbox receipt test pick?", options: ["A", "B"] } }),
+      lane({ tabId: "RO", label: "Read-only verification only run", checkout: "/r/App", phase: "running" }),
+    ] });
+    await wait();
+    const all = rows().map((r) => r.text).join("|");
+    return { ok: /inbox receipt test pick/.test(all) && /Read-only verification only/.test(all), detail: JSON.stringify({ rows: rows().length, all: all.slice(0, 160) }) };
+  },
+  async D03() {
+    boot({ lanes: [lane({ tabId: "HK", label: "Hot key", checkout: "/r/App", phase: "waiting", ask: { askId: "h1", question: "Pick?", options: ["A", "B"] } })] }, {}, { quick: "needs" });
+    await wait();
+    const restored = document.querySelector('.quick [data-filter="needs"]')?.getAttribute("aria-pressed") === "true";
+    await click('.quick [data-filter="tasks"]');
+    const wrote = hot.data.inbox?.quick === "tasks";
+    return { ok: restored && wrote, detail: JSON.stringify({ restored, wrote, keys: Object.keys(hot.data) }) };
+  },
+  async NA1() {
+    boot({ vars: {}, lanes: [
+      lane({ tabId: "N1", label: "Native ask", checkout: "/r/App", phase: "waiting", ask: { askId: "n1", question: "Pick?", options: ["A", "B"] } }),
+      lane({ tabId: "N2", label: "Native run", checkout: "/r/App", phase: "running" }),
+    ] });
+    await wait();
+    const n = (f) => Number(document.querySelector('.quick [data-filter="' + f + '"] .n')?.textContent);
+    return { ok: n("all") === 2 && n("needs") === 1 && n("running") === 1 && rows().length === 2, detail: JSON.stringify({ all: n("all"), needs: n("needs"), running: n("running"), rows: rows().length }) };
+  },
+  async NA2() {
+    const card = { id: "NB", title: "Board question", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Pick one?\nChoices: A | B\nLane: P2" };
+    const lanesFor = () => [lane({ tabId: "P2", label: "Board lane", checkout: "/r/App", phase: "idle" })];
+    boot({ vars: {}, cards: [card], lanes: lanesFor() });
+    await wait();
+    const off = rows().filter((r) => /Pick one/.test(r.text)).length;
+    render(null, document.getElementById("app"));
+    boot({ vars: { BOARD_NOTES: "on" }, cards: [card], lanes: lanesFor() });
+    await wait();
+    const on = rows().filter((r) => /Pick one/.test(r.text)).length;
+    return { ok: off === 0 && on === 1, detail: JSON.stringify({ off, on }) };
+  },
+  async NA3() {
+    boot({ vars: {}, boardError: true, lanes: [lane({ tabId: "N3", label: "Still here", checkout: "/r/App", phase: "waiting", ask: { askId: "n3", question: "Still asking?", options: ["A", "B"] } })] });
+    await wait();
+    const text = document.querySelector(".home")?.textContent || "";
+    return { ok: rows().length === 1 && /board/i.test(text) && !/Cannot reach/.test(text), detail: JSON.stringify({ rows: rows().length, text: text.slice(0, 140) }) };
+  },
+  async RC1() {
+    boot({ vars: {}, lanes: [lane({ tabId: "RS", label: "Reply lane", checkout: "/r/App", phase: "waiting", ask: { askId: "r1", question: "Ship?", options: ["Yes", "No"] } })] });
+    await wait();
+    await click(".mail.thread");
+    await click(".question input[type=radio]");
+    await click(".send");
+    const intent = [...(window.__intents || [])].filter((i) => i.name === "reply").at(-1);
+    const reader = document.querySelector(".reader")?.textContent || "";
+    await back();
+    const deliv = document.querySelector(".deliv")?.textContent || "";
+    const text = document.querySelector(".home")?.textContent || "";
+    return { ok: intent?.receiptLine === "" && /Sent to Reply lane/.test(reader) && deliv === "Sent" && !/Sending/.test(text) && rows().length === 1, detail: JSON.stringify({ line: intent?.receiptLine, reader: reader.slice(0, 80), deliv, rows: rows().length }) };
+  },
+  async RC2() {
+    boot({ vars: { RECEIPTS: "on" }, lanes: [lane({ tabId: "RT", label: "Reply lane", checkout: "/r/App", phase: "waiting", ask: { askId: "r2", question: "Ship?", options: ["Yes", "No"] } })] });
+    await wait();
+    await click(".mail.thread");
+    await click(".question input[type=radio]");
+    await click(".send");
+    const intent = [...(window.__intents || [])].filter((i) => i.name === "reply").at(-1);
+    const reader = document.querySelector(".reader")?.textContent || "";
+    return { ok: /^Receipt: /.test(intent?.receiptLine || "") && /Sending/.test(reader), detail: JSON.stringify({ line: intent?.receiptLine, reader: reader.slice(0, 100) }) };
+  },
+  async RC3() {
+    const lanes = () => [lane({ tabId: "RU", label: "Rule lane", checkout: "/r/App", phase: "waiting", ask: { askId: "u1", question: "Rule?", options: ["Yes", "No"] } })];
+    boot({ vars: {}, lanes: lanes() });
+    await wait();
+    const navOff = !!byText(".nav", "Decisions");
+    await click(".mail.thread");
+    const boxOff = !!byText(".reply label", "Remember as a rule");
+    render(null, document.getElementById("app"));
+    boot({ vars: { RULES: "on" }, lanes: lanes() });
+    await wait();
+    const navOn = !!byText(".nav", "Decisions");
+    await click(".mail.thread");
+    const boxOn = !!byText(".reply label", "Remember as a rule");
+    return { ok: !navOff && !boxOff && navOn && boxOn, detail: JSON.stringify({ navOff, boxOff, navOn, boxOn }) };
+  },
+  async RC4() {
+    boot({ vars: { AGENT_NAME: "Echo", RECEIPTS: "on" }, lanes: [lane({ tabId: "RV", label: "Run", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    await click(".nav", "Settings");
+    const text = document.querySelector(".prefs")?.textContent || "";
+    return { ok: /What a reply sends/.test(text) && /Echo/.test(text) && /Receipt/.test(text), detail: JSON.stringify({ text: text.slice(0, 200) }) };
+  },
+  async M01() {
+    const out = {};
+    for (const [name, fixture] of Object.entries({ v14, v15, v16 })) {
+      window.__writes = 0;
+      boot({ lanes: [lane({ tabId: "MG", label: "Migrate", checkout: "/r/App", phase: "running" })] }, JSON.parse(JSON.stringify(fixture)));
+      await wait();
+      const kept = Object.entries(fixture).every(([k, v]) => JSON.stringify(state[k]) === JSON.stringify(v));
+      out[name] = { version: state.stateVersion, kept };
+      render(null, document.getElementById("app"));
+    }
+    return { ok: Object.values(out).every((o) => o.version === 2 && o.kept), detail: JSON.stringify(out) };
+  },
+  async M02() {
+    const big = Array.from({ length: 201 }, (_, i) => "k" + i + "@1#s");
+    window.__writes = 0;
+    boot({ lanes: [lane({ tabId: "MH", label: "Big", checkout: "/r/App", phase: "running" })] }, { archived: big, skipped: big, pins: Array.from({ length: 201 }, (_, i) => "p" + i) });
+    await wait();
+    const toast = document.querySelector(".toast")?.textContent || "";
+    return { ok: state.archived.length === 200 && state.skipped.length === 200 && state.pins.length === 200 && state.archived[0] === "k0@1#s" && state.pins.at(-1) === "p200" && /trimmed/.test(toast) && !(window.__rejected || []).length, detail: JSON.stringify({ a: state.archived.length, p: state.pins.length, toast }) };
+  },
+  async M03() {
+    window.__writes = 0;
+    boot({ lanes: [lane({ tabId: "MI", label: "Unread cap", checkout: "/r/App", phase: "running" })] }, { unread: Array.from({ length: 101 }, (_, i) => "u" + i) });
+    await wait();
+    return { ok: state.unread.length === 100 && state.unread[0] === "u0", detail: JSON.stringify({ n: state.unread.length }) };
+  },
+  async M04() {
+    window.__writes = 0;
+    boot({ lanes: [lane({ tabId: "MJ", label: "Already current", checkout: "/r/App", phase: "running" })] }, { stateVersion: 2, seen: ["a@1"] });
+    await wait();
+    return { ok: window.__writes === 0, detail: JSON.stringify({ writes: window.__writes }) };
+  },
+  async M05() {
+    window.__failWrites = true;
+    try {
+      boot({ lanes: [lane({ tabId: "MK", label: "Fail save", checkout: "/r/App", phase: "running" })] }, { seen: ["a@1"] });
+      await wait();
+      const text = document.querySelector(".home")?.textContent || "";
+      return { ok: /Could not update saved state/.test(text), detail: JSON.stringify({ text: text.slice(0, 120) }) };
+    } finally { window.__failWrites = false; }
+  },
+  async C04() {
+    boot({ vars: null, lanes: [lane({ tabId: "VN", label: "No vars host", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    const decisions = !!byText(".nav", "Decisions");
+    await click(".nav", "Settings");
+    const text = document.querySelector(".prefs")?.textContent || "";
+    return { ok: decisions && /not provided by this Empryo/.test(text), detail: JSON.stringify({ decisions, text: text.slice(-160) }) };
+  },
+  async C05() {
+    boot({ vars: { RULES: "on" }, lanes: [lane({ tabId: "VP", label: "Vars host", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    await click(".nav", "Settings");
+    const text = document.querySelector(".prefs")?.textContent || "";
+    return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
+  },
+};
+(async () => {
+  const out = {};
+  for (const id of (P.get("s") || Object.keys(S).join(",")).split(",")) {
+    try { out[id] = await S[id](); } catch (e) { out[id] = { ok: false, detail: "error: " + e.message }; }
+    render(null, document.getElementById("app"));
+  }
+  document.getElementById("result").textContent = JSON.stringify(out);
+})();
+</script></body></html>

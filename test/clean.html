@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
+</head><body><div id="app"></div><pre id="result"></pre>
+<script type="module">
+import { h, render } from "preact";
+import * as hooks from "preact/hooks";
+import mod from "../mito-home.mjs";
+import manifest from "../mito-home.json" with { type: "json" };
+const errors = [];
+window.addEventListener("error", (e) => errors.push(String(e.message)));
+const realError = console.error;
+console.error = (...a) => { errors.push(a.map(String).join(" ")); realError(...a); };
+const icon = (n) => h("i", { "data-icon": n });
+const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
+const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+const now = Date.now();
+const defaults = Object.fromEntries(Object.entries(manifest.vars || {}).map(([k, v]) => [k, v.default]));
+const Home = mod({ h, hooks, icon, tokens: T });
+let data, state, rerender;
+const calls = [];
+function App() {
+  const [, tick] = hooks.useState(0);
+  rerender = () => tick((n) => n + 1);
+  const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
+  const setState = async ({ set }) => { state = { ...state, ...set }; tick((n) => n + 1); return true; };
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { calls.push({ name, ...args }); return true; }, cell: { state, vars: defaults, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+}
+function boot({ enabled = true, lanes = [] } = {}) {
+  data = { lanes: { lanes, projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled } };
+  state = {};
+  render(h(App), document.getElementById("app"));
+}
+const text = () => document.querySelector(".home, [data-mito-home]")?.textContent || document.getElementById("app").textContent;
+const S = {
+  async X01() {
+    boot({ enabled: false });
+    await wait();
+    return { ok: /Turn on Mito to see your lanes/.test(text()), detail: text().slice(0, 80) };
+  },
+  async X02() {
+    boot({});
+    await wait();
+    return { ok: /Nothing needs you|No projects connected/.test(text()) && document.querySelectorAll(".mail").length === 0, detail: text().slice(0, 120) };
+  },
+  async X03() {
+    boot({ lanes: [{ tabId: "L1", label: "First lane", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 60000, ask: { askId: "a1", question: "Go ahead?", options: ["Yes", "No"] } }] });
+    await wait();
+    document.querySelector(".mail.thread").click(); await wait();
+    document.querySelector(".question input[type=radio]").click(); await wait();
+    document.querySelector(".send").click(); await wait(120);
+    const call = calls.at(-1) || {};
+    return { ok: call.name === "reply" && call.receiptLine === "" && /Sent to First lane/.test(text()), detail: JSON.stringify({ call, text: text().slice(0, 100) }) };
+  },
+  async X04() {
+    const labels = ["", "BOARD_NOTES", "RECEIPTS", "RULES"].filter(Boolean);
+    const off = labels.every((k) => defaults[k] === "off") && defaults.AGENT_NAME === "Mito";
+    const used = [...JSON.stringify(manifest).matchAll(/\{\{var:([A-Z_]+)\}\}/g)].map((m) => m[1]);
+    const declared = used.every((k) => k in (manifest.vars || {}));
+    const bundle = manifest.surface.blocks.some((b) => b.module === "bundle:mito-home.mjs");
+    return { ok: off && declared && bundle, detail: JSON.stringify({ defaults, used, bundle }) };
+  },
+  async X05() {
+    return { ok: errors.length === 0, detail: JSON.stringify(errors.slice(0, 3)) };
+  },
+};
+(async () => {
+  const out = {};
+  for (const id of Object.keys(S)) {
+    try { out[id] = await S[id](); } catch (e) { out[id] = { ok: false, detail: "error: " + e.message }; }
+    render(null, document.getElementById("app"));
+  }
+  document.getElementById("result").textContent = JSON.stringify(out);
+})();
+</script></body></html>

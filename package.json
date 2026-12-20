@@ -1,0 +1,21 @@
+{
+  "name": "mito-inbox",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Mito Inbox: an Empryo Morph for reading, filtering and answering agent messages.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "sh test/run.sh",
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/check-size.mjs && node scripts/check-docs.mjs && node scripts/check-install.mjs",
+    "test:clean": "sh test/run.sh clean",
+    "install:morph": "node scripts/install.mjs",
+    "pack": "node scripts/build.mjs && node scripts/pack.mjs",
+    "format": "prettier --write src scripts"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3"
+  }
+}
