@@ -1,3 +1,8 @@
+<a href="https://empryo.com">
+  <img src="docs/images/banner-dark.svg#gh-dark-mode-only" width="840" alt="Mito Inbox, made for Empryo: the Empryo mote floats above the Mito Inbox tab">
+  <img src="docs/images/banner-light.svg#gh-light-mode-only" width="840" alt="Mito Inbox, made for Empryo: the Empryo mote floats above the Mito Inbox tab">
+</a>
+
 # Mito Inbox
 
 An Empryo Morph that turns your agents' questions, running work and results into one inbox. Click **Mito Inbox** in the desktop title bar. Each piece of work is one thread, like an email conversation. Answer a question, check what is running, or archive what is done.
