@@ -1486,6 +1486,51 @@ const S = {
     const text = document.querySelector(".prefs")?.textContent || "";
     return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
   },
+  async A11() {
+    const nameOf = (el) => {
+      const aria = el.getAttribute("aria-label");
+      if (aria && aria.trim()) return aria.trim();
+      const by = el.getAttribute("aria-labelledby");
+      if (by) return by.split(" ").map((id) => document.getElementById(id)?.textContent || "").join(" ").trim();
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll("svg,i[data-icon]").forEach((n) => n.remove());
+      const text = clone.textContent.trim();
+      if (text) return text;
+      const label = el.closest("label");
+      if (label) { const c = label.cloneNode(true); c.querySelectorAll("input,textarea,select").forEach((n) => n.remove()); if (c.textContent.trim()) return c.textContent.trim(); }
+      return (el.getAttribute("placeholder") || el.getAttribute("title") || "").trim();
+    };
+    const audit = (where) => {
+      const bad = [];
+      for (const el of document.querySelectorAll("button,input,textarea,select,[role=checkbox],[role=option],[role=tab]")) {
+        if (el.type === "hidden" || el.closest("[hidden]")) continue;
+        if (!nameOf(el)) bad.push(where + ": unnamed " + el.tagName.toLowerCase() + "." + (el.className || el.type || ""));
+        if (el.getAttribute("tabindex") > 0) bad.push(where + ": positive tabindex");
+      }
+      for (const el of document.querySelectorAll("[role=checkbox]")) if (!el.hasAttribute("aria-checked")) bad.push(where + ": checkbox without aria-checked");
+      for (const el of document.querySelectorAll("[role=option]")) if (!el.closest("[role=listbox]")) bad.push(where + ": option outside a listbox");
+      for (const el of document.querySelectorAll("img")) if (!el.hasAttribute("alt")) bad.push(where + ": img without alt");
+      return bad;
+    };
+    boot({ lanes: [
+      lane({ tabId: "Y1", label: "Needs answer", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: { askId: "y1", question: "Pick one?", options: ["A", "B"] } }),
+      lane({ tabId: "Y2", label: "Busy lane", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 20 * m }),
+    ] });
+    await wait();
+    const bad = audit("list");
+    document.querySelectorAll(".threadRow .pick")[0].click(); await wait();
+    bad.push(...audit("bulk"));
+    await click(".bulk button", "Clear");
+    await click(".mail.thread", "Needs answer");
+    bad.push(...audit("reader"));
+    await back();
+    await click(".nav", "Settings");
+    bad.push(...audit("settings"));
+    const app = document.getElementById("app");
+    app.style.width = "345px";
+    try { await click(".nav", "Inbox"); await click(".navBtn"); bad.push(...audit("narrow menu")); } finally { app.style.width = ""; }
+    return { ok: bad.length === 0, detail: JSON.stringify([...new Set(bad)].slice(0, 8)) };
+  },
 };
 (async () => {
   const out = {};
