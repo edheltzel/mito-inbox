@@ -1517,7 +1517,12 @@ const S = {
       lane({ tabId: "Y2", label: "Busy lane", checkout: "/r/Mito", phase: "running", lastActivityAt: now - 20 * m }),
     ] });
     await wait();
+    const probe = document.createElement("button");
+    document.body.appendChild(probe);
+    const caught = audit("probe").length === 1;
+    probe.remove();
     const bad = audit("list");
+    if (!caught) bad.push("audit missed an unnamed button");
     document.querySelectorAll(".threadRow .pick")[0].click(); await wait();
     bad.push(...audit("bulk"));
     await click(".bulk button", "Clear");
