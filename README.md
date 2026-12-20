@@ -1,6 +1,5 @@
 <a href="https://empryo.com">
-  <img src="docs/images/banner-dark.svg#gh-dark-mode-only" width="840" alt="Mito Inbox, made for Empryo: the Empryo mote floats above the Mito Inbox tab">
-  <img src="docs/images/banner-light.svg#gh-light-mode-only" width="840" alt="Mito Inbox, made for Empryo: the Empryo mote floats above the Mito Inbox tab">
+  <img src="docs/images/banner-dark.svg" width="840" alt="Mito Inbox, made for Empryo: the Empryo mote floats above the Mito Inbox tab">
 </a>
 
 # Mito Inbox
