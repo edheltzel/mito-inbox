@@ -1861,6 +1861,18 @@ const S = {
     const slow = gaps[3];
     return { ok: gaps.length >= 8 && slow < 1600 && gaps.slice(4).every((g) => g <= 600), detail: "lanes gaps " + gaps.join(",") + " ms around one 1500 ms read" };
   },
+  async Y17() {
+    const y = syncRig({ latency: { lanes: 120, board: 150, status: 150 } });
+    await wait(200);
+    y.emit("turn-done");
+    await wait(6000);
+    const spans = y.log.map((r) => ({ ...r, end: r.at + (r.key === "lanes" ? 120 : 150) }));
+    const lanes = spans.filter((r) => r.key === "lanes");
+    const clash = spans.filter((r) => r.key !== "lanes" && lanes.some((l) => r.at < l.end && r.at >= l.at)).length;
+    const others = spans.filter((r) => r.key !== "lanes").length;
+    y.close();
+    return { ok: clash === 0 && others >= 4 && lanes.length >= 8, detail: clash + " board or status reads started during a lanes read; " + others + " board/status reads, " + lanes.length + " lanes reads" };
+  },
 };
 (async () => {
   const out = {};

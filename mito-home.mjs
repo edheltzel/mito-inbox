@@ -2732,7 +2732,8 @@ function coordinator(workspace) {
         started: 0,
         took: [],
         running: false,
-        again: false
+        again: false,
+        held: false
       }
     ])
   );
@@ -2761,6 +2762,11 @@ function coordinator(workspace) {
     }
     const from = leader;
     if (!from) return;
+    if (key !== "lanes" && reads.lanes.running) {
+      r.held = true;
+      return;
+    }
+    r.held = false;
     stop(key);
     r.running = true;
     r.again = false;
@@ -2777,6 +2783,7 @@ function coordinator(workspace) {
     notify();
     if (r.again || r.error && leader && leader !== from) read(key);
     else schedule(key);
+    if (key === "lanes") KEYS.filter((k) => reads[k].held).forEach(read);
   }
   const readAll = () => KEYS.forEach(read);
   function elect() {
