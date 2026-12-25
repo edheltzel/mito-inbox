@@ -1,0 +1,94 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
+</head><body><div id="app"></div><pre id="result"></pre>
+<script type="module">
+import { h, render, options } from "preact";
+import * as hooks from "preact/hooks";
+import current from "../mito-home.mjs";
+import base from "./out/base-2.0.1.mjs";
+const P = new URLSearchParams(location.search);
+const L = Number(P.get("l") || 100), N = Number(P.get("n") || 100), TIMEOUT = 15000;
+const mod = P.get("bundle") === "base" ? base : current;
+const WIRE = ["ready", "turn-start", "turn-done", "task-update", "ask-user", "ask-resolved", "plan-review", "error"];
+const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
+options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+const Home = mod({ h, hooks: appHooks, icon: () => h("i"), tokens: T });
+const WS = "/r/App";
+let truth, subs, visible, force, reads, failures;
+async function fetchOf(key) {
+  reads[key]++;
+  await wait(L / 2);
+  const d = structuredClone(truth[key]);
+  await wait(L / 2);
+  return d;
+}
+function useQuery(q) {
+  const key = q.split(".")[1];
+  const [, t] = hooks.useState(0);
+  const r = hooks.useRef(null);
+  if (!r.current) r.current = { data: structuredClone(truth[key]), isFetching: false };
+  const s = r.current;
+  return { data: s.data, isFetching: s.isFetching, error: null, refetch: async () => { s.isFetching = true; t((n) => n + 1); s.data = await fetchOf(key); s.isFetching = false; t((n) => n + 1); return s.data; } };
+}
+const engine = { useQuery, read: (q) => fetchOf(q.split(".")[1]) };
+function App() {
+  const [, t] = hooks.useState(0);
+  force = () => t((n) => n + 1);
+  return h(Home, { host: { engine, useContext: () => ({ workspace: WS }), hot: { data: {} } }, window: { visible, dark: true }, events: WIRE, on: (type, cb) => { const e = { type, cb }; subs.add(e); return () => subs.delete(e); }, intent: async () => true, cell: { state: { fold: ["earlier"], show_failures: failures }, vars: {}, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} });
+}
+const emit = (type, checkout) => { if (checkout !== WS) return; for (const s of [...subs]) if (s.type === type) s.cb({ type, checkout }); };
+let co;
+const section = () => {
+  const n = [...document.querySelectorAll(".mail.thread")].find((b) => b.dataset.key === co + "/tabX" && b.getClientRects().length);
+  return n ? n.closest("section").querySelector(".heading").textContent.replace(/\d+$/, "").trim() : null;
+};
+const KINDS = { ask: ["Needs you", "ask-user"], completed: ["Updates", "turn-done"], closed: ["Updates", "turn-done"], stopped: ["Earlier", "turn-done"], failed: ["Earlier", "turn-done"], never: ["Needs you", "turn-done"] };
+async function trial(place, kind, when, i, fyi) {
+  subs = new Set(); visible = true; failures = fyi; reads = { lanes: 0, board: 0, status: 0 };
+  co = place === "other" ? "/r/Other" : WS;
+  const lane = { tabId: "tabX", label: "Fixture lane", checkout: co, phase: "running", group: "running", lastActivityAt: Date.now() - 6e4 };
+  truth = { lanes: { lanes: [lane], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
+  render(h(App), document.getElementById("app"));
+  await wait(200);
+  if (section() !== "Running") { render(null, document.getElementById("app")); return { invalid: true }; }
+  if (when === "mid") { const n = reads.lanes; while (reads.lanes === n) await wait(1); await wait(L * 0.7); }
+  else if (when === "hidden") { visible = false; force(); await wait(3000); }
+  else await wait(4800 + L + 20 + (i / N) * 4960);
+  const [expect, ev] = KINDS[kind];
+  const target = fyi && (kind === "stopped" || kind === "failed") ? "Updates" : expect;
+  const at = Date.now();
+  const outcome = kind === "closed" || kind === "completed" ? "done" : kind;
+  const ended = { ...lane, phase: kind === "failed" ? "failed" : kind === "stopped" ? "idle" : "done", group: kind === "failed" ? "failed" : kind === "stopped" ? "idle" : "done", outcome: { kind: outcome, at, line: "x" }, ...(kind === "failed" ? { lastError: "boom" } : {}) };
+  if (kind === "closed") truth.lanes = { lanes: [], projects: [], closed: [ended] };
+  else if (kind === "ask") truth.lanes = { lanes: [{ ...lane, phase: "waiting", group: "waiting", ask: { askId: "a", question: "Q?", options: ["Y", "N"] } }], projects: [], closed: [] };
+  else if (kind !== "never") truth.lanes = { lanes: [ended], projects: [], closed: [] };
+  if (when === "hidden") { visible = true; force(); } else emit(ev, co);
+  while (section() !== target && Date.now() - at < TIMEOUT) await wait(5);
+  const ms = Date.now() - at, ok = section() === target;
+  render(null, document.getElementById("app"));
+  return { ms, ok };
+}
+const CASES = [
+  ...["same", "other"].flatMap((p) => Object.keys(KINDS).filter((k) => k !== "never").map((k) => [p + "/" + k, p, k, "any", false])),
+  ["other/stopped, switch on", "other", "stopped", "any", true],
+  ["other/failed, switch on", "other", "failed", "any", true],
+  ["same/ask, event inside a read", "same", "ask", "mid", false],
+  ["other/ask, panel shown again", "other", "ask", "hidden", false],
+  ["control: row never changes", "other", "never", "any", false],
+];
+(async () => {
+  const only = P.get("case");
+  const out = { bundle: P.get("bundle") || "current", read: L, trials: N, cases: {} };
+  for (const [name, place, kind, when, fyi] of CASES) {
+    if (only && !name.startsWith(only)) continue;
+    if (P.get("bundle") === "base" && fyi) continue;
+    const times = []; let missed = 0, invalid = 0;
+    for (let i = 0; i < N; i++) { const r = await trial(place, kind, when, i, fyi); if (r.invalid) invalid++; else if (!r.ok) missed++; else times.push(r.ms); }
+    times.sort((a, b) => a - b);
+    out.cases[name] = { median: times[(times.length - 1) >> 1] ?? null, p95: times[Math.ceil(times.length * 0.95) - 1] ?? null, worst: times.at(-1) ?? null, missed, invalid, n: N };
+  }
+  document.getElementById("result").textContent = JSON.stringify(out);
+})();
+</script></body></html>

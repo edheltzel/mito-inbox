@@ -14,7 +14,8 @@
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
     "format": "prettier --write src scripts",
     "docs:images": "node scripts/capture-docs.mjs",
-    "docs:images:check": "node scripts/capture-docs.mjs --check"
+    "docs:images:check": "node scripts/capture-docs.mjs --check",
+    "bench": "node scripts/bench.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
