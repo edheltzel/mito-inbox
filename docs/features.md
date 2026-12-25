@@ -1,0 +1,166 @@
+# Features
+
+This page names every feature of the Mito Inbox and says what it does. `npm run check` compares it with the code and the rendered panel, so a feature cannot be added or removed without this page changing too.
+
+## How to read this page
+
+1. Find the area you care about in the headings below.
+2. Read the **What it does** column for the feature you want.
+3. Look at **Where** to find it in the panel.
+4. If **Needs** names a variable, turn that variable on in Cells & Morphs first. See [Configuration](configuration.md).
+
+The last two columns are for people who change the code. **Covers** lists what the feature is made of: `export:` is a function in `src/`, `var:` a variable, `intent:` an action the panel asks Empryo to do, `extension:` a place the morph adds to the app, `pulse:` a feed the panel reads on a timer, `state:` a saved setting, `key:` a keyboard key and `control:` a button, box or menu item by its visible name. **Test** names the tests that prove it; `capture:` means the docs screenshot run renders it.
+
+## Threads and sections
+
+A **thread** is one row in the list. It holds everything about one piece of work: a board card, or a lane when the lane has no card. A **lane** is one agent chat that is working for you.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| TH-1 | One thread per piece of work | Groups every message about the same card or lane into one row, newest first. | Inbox list | - | `export:src/threads.mjs#allConvosImpl` `export:src/messages.mjs#collect` `export:src/messages.mjs#message` `export:src/ui/list.mjs#threadListImpl` `export:src/ui/list.mjs#threadItemImpl` `export:src/ui/threads.mjs#threadsImpl` `export:src/util.mjs#displayTitle` `export:src/util.mjs#root` `export:src/util.mjs#name` | F01, F02, F06 |
+| TH-2 | Sections | Sorts open threads into Needs you, Sending, Running, Updates and Earlier. Earlier starts folded; click a section name to fold or unfold it. | Inbox list | - | `export:src/ui/list.mjs#threadLayoutImpl` `export:src/ui/list.mjs#threadSectionImpl` `export:src/util.mjs#labels` `state:fold` `control:Updates` | R12, Y13 |
+| TH-3 | Read and unread | A new message marks its thread unread (bold). Opening the thread marks all of it read. | Inbox list | - | `state:seen` `state:opened` `state:unread` `control:Unread` | F06, F07, R16, M03 |
+| TH-4 | Split and rejoin | Split into own thread moves one message out of a thread. Split lane moves all of one lane's messages. The original thread keeps a marker with Rejoin. | Reader, message menu | - | `export:src/actions.mjs#dropSplitImpl` `state:splits` | F05, F03, R03 |
+| TH-5 | Failed and stopped lanes under Updates | When switched on, a failed or stopped lane that asks nothing becomes an unread update that shows its reason, and failures count in the failed total. A lane that still asks you something stays under Needs you. | Settings | - | `state:show_failures` `control:Show failed and stopped lanes under Updates` | Y10, Y11, Y12, Y13, Y14, Y15 |
+| TH-6 | Live updates | Reads lanes every 500 ms, the board every 2 s (5 s with board notes off) and status every 5 s while the panel is visible, and at once when it is shown again or a same-project lane event arrives. Nothing is read while the panel is hidden. | Whole panel | - | `export:src/sync.mjs#useSync` | Y01, Y02, Y03, Y04, Y05, Y06, Y07, Y16, Y17, Y18, Y19, Y20, Y21, Y22, Y23, Y24 |
+| TH-7 | Running step | A running lane shows the step it is on now, such as its current to-do. | Inbox list, reader | - | `export:src/steps.mjs#stepFor` `export:src/steps.mjs#stepLine` | F02, R12 |
+| TH-8 | Relative times | Shows ages such as 5m or 2h instead of clock times. | Settings | - | `state:relative` `control:Relative times` `export:src/util.mjs#age` `export:src/util.mjs#today` | capture:v=settings |
+
+## Reading and replying
+
+The **reader** is the view that opens when you click a thread. An **ask** is a question a lane is waiting on you to answer.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| RD-1 | Question first | Shows the question and its choices first, then the context and who sent it. The reply box stays at the bottom. | Reader | - | `export:src/ui/reader.mjs#detailImpl` `export:src/ui/reader.mjs#conversationImpl` `export:src/ui/question.mjs#questionImpl` `control:Back` `control:Your reply` `control:Pick an option or write a reply` `control:Other…` | N02, B2, capture:v=reader |
+| RD-2 | Reply | Picking a choice writes it into the reply box. Send delivers exactly what is in the box to your agent as a message that starts with `Answer <lane> (<id>):`. | Reader | - | `export:src/ui/composer.mjs#sendImpl` `intent:reply` `state:history` `state:sent` `control:Reply` `key:enter` `key:r` `key:1-9` | B2, U1, X03 |
+| RD-3 | Retry a failed send | A reply that was not delivered shows Failed, retry; clicking it sends it again with a new receipt. | Reader, Sending section | `RECEIPTS` | `export:src/ui/composer.mjs#retryImpl` `state:outbox` | P1A, RC1 |
+| RD-4 | Add a note to a choice | Opens a note box of up to 500 characters under a question. The note goes into your reply with the choice. | Reader | - | `control:Add note` | capture:v=reader |
+| RD-5 | New message | Writes a message to your agent that is not an answer to a question. | Reader | - | `intent:compose` `control:New message` `control:Cancel` | capture:v=compose |
+| RD-6 | Mark unread | Marks the open or focused thread unread again (U). | Reader, message menu | - | `export:src/actions.mjs#markUnreadImpl` `control:Mark unread · U` `control:Message actions` `key:u` | F04, M03 |
+| RD-7 | Receipts | With receipts on, a reply carries a receipt id and shows Sending until your agent writes Delivered or Failed on the board card. | Reader, Sending section | `RECEIPTS` | `state:confirmed` | RC1, RC2, P1A |
+| RD-8 | Remember as a rule | Adds a line asking your agent to keep the decision; saved rules list under Decisions. | Reader, side menu | `RULES` | `var:RULES` `state:rules` `control:Decisions` | RC3, C04, capture:v=decisions&mode=mito |
+| RD-9 | Agent name | Names the lead agent that replies go to, for example Mito. | Settings, every reply | `AGENT_NAME` | `var:AGENT_NAME` `export:src/config.mjs#DEFAULT_AGENT` `export:src/config.mjs#configFrom` | X04 |
+
+## Evidence
+
+**Evidence** is a file, diff, screenshot or pull request that a lane attached to its message.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| EV-1 | Attachments | Lists each attachment under the message. Click one to preview it in the panel; links open in your browser. | Reader | - | `export:src/evidence.mjs#evidenceFor` `export:src/ui/evidence-view.mjs#evidenceImpl` `control:Back to thread` | R09, capture:v=evidence |
+
+## Side menu
+
+The **side menu** is the column on the left of the panel.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| SM-1 | Inbox and type rows | Inbox, Unread and the Question, Review request, Blocker and FYI rows each show a count and filter the list. | Side menu | - | `control:Inbox` `control:Question` `control:Review request` `control:Blocker` `control:FYI` `control:Collapse Inbox` `state:inbox_open` | N09, S01 |
+| SM-2 | Projects | Lists projects with their counts. Show all switches between active and all projects. | Side menu | - | `export:src/ui/navigation.mjs#projectButtonsImpl` `export:src/threads.mjs#statsImpl` `state:projects` `state:all_projects` `control:Projects` | S02, capture:v=menu&w=321 |
+| SM-3 | Archived | Shows archived threads, each with Move to Inbox. | Side menu | - | `export:src/ui/list.mjs#archivedListImpl` `control:Archived` `control:Move to Inbox` | N04, B08, capture:v=archived&reveal=1 |
+| SM-4 | Settings | Opens the Settings page. | Side menu | - | `export:src/ui/settings.mjs#settingsImpl` `control:Settings` | capture:v=settings |
+
+## Top bar
+
+The **top bar** sits above the list and holds quick filters.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| TB-1 | Quick filters | All, Needs you, Files & PRs, Tasks and Running, then pinned projects. Each count comes from the same filter that draws the list. | Top bar | - | `export:src/ui/topbar.mjs#chipsImpl` `control:All` `control:Needs you` `control:Files & PRs` `control:Tasks` `control:Running` `control:Clear Files & PRs` | N10, R15, capture:v=chips |
+| TB-2 | Pinned projects | Pins a project as a chip next to the quick filters. | Top bar | - | `state:pins` `control:Pick a project to pin it here` | M02 |
+| TB-3 | Needs-you strip | An alternative top bar that names what waits on you, with view tabs and a project picker. | Settings > Top bar | - | `export:src/ui/topbar.mjs#stripImpl` `state:topbar` `control:Needs-you strip` `control:Quick filters` `control:Project` | capture:v=settings |
+
+## Filters and search
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| FS-1 | Search | Searches the messages in the list as you type. Press / or Command+K to jump to the search box. | Toolbar | - | `export:src/ui/toolbar.mjs#toolsImpl` `control:Search messages` `key:/` `key:k` | T01, F12, U3 |
+| FS-2 | Filter | Filters by type, project and state, and by unread only. Clear all removes every filter. | Toolbar | - | `export:src/ui/threads.mjs#scopeImpl` `control:Filter` `control:Clear all` `control:Type` | B04, F11, R01 |
+
+## Sort and group
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| SG-1 | Sort | Orders threads by Urgency, Newest or Project. | Toolbar | - | `control:Sort` `control:Urgency` `control:Newest` | F09, capture:v=sheets |
+| SG-2 | Group | Shows Task (threads, the default), Single messages, Project, Type or Status. | Toolbar | - | `export:src/ui/list.mjs#groupImpl` `export:src/ui/list.mjs#itemImpl` `state:grouping` `control:Group` `control:Task (threads)` `control:Single messages` `control:Status` | F11, R04, C02 |
+
+## Archive, skip and bulk edit
+
+**Archive** hides a thread from every count without deleting it. **Skip** hides one question from Needs you until it changes.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| AB-1 | Archive | Archives a thread from its row, the reader or with E. A new message brings it back unread. | List row, reader | - | `export:src/actions.mjs#archiveImpl` `export:src/actions.mjs#unarchiveImpl` `state:archived` `control:Archive` `control:Archive thread` `key:e` | N05, R05, R06, R14 |
+| AB-2 | Skip | Hides a question from Needs you until it changes, with Undo. | Reader | - | `export:src/actions.mjs#bulkSkipImpl` `state:skipped` `control:Skip` `control:Skip for now: hides this from Needs you until it changes. You can undo it.` `control:Undo` | N07, R02, B09 |
+| AB-3 | Bulk edit | Select rows with x or the check box, a range with Shift+click, all in view with Select all. The bar offers Archive, Mark read, Mark unread, Skip and Move to Inbox, each with one Undo. | List | - | `export:src/actions.mjs#togglePickImpl` `export:src/actions.mjs#selectAllImpl` `export:src/actions.mjs#bulkArchiveImpl` `export:src/actions.mjs#bulkUnarchiveImpl` `export:src/actions.mjs#bulkReadImpl` `export:src/actions.mjs#bulkUnreadImpl` `export:src/ui/bulk.mjs#bulkBarImpl` `export:src/ui/bulk.mjs#selectAllBarImpl` `control:Select thread` `control:Select all in this view` `control:Archive selected` `control:Mark read` `control:Mark unread` `control:Clear selection` `key:x` | B01, B02, B03, B05, B10, B12, B13 |
+| AB-4 | Mark all as read | Marks every thread in view as read. | Toolbar | - | `control:Mark all as read` | F04 |
+
+## Triage
+
+**Triage** parks a thread as Snoozed, Muted or Done so it leaves the open sections.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| TR-1 | Snooze, mute and done | Moves a thread to Snoozed (for three hours, at most until midnight, or until 9:00 tomorrow), Muted or Done. Each has its own folded section. | Reader > Thread actions | - | `export:src/ui/composer.mjs#triageImpl` `export:src/util.mjs#snoozeUntil` `export:src/util.mjs#triageKey` `state:triage` `control:Thread actions` | capture:v=reader |
+
+## Settings
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| ST-1 | Layout | Focus opens a thread in place of the list. Split keeps the list beside it when there is room. | Settings | - | `state:layout` `control:Focus` `control:Split` | capture:v=settings |
+| ST-2 | Action buttons | Text only, Icons and text, or Icons only. Narrow panels always use icons with tooltips. | Settings | - | `state:actions` `control:Text only` `control:Icons and text` `control:Icons only` | B06, B07 |
+| ST-3 | Hide quiet lanes | Hides quiet lanes, the ones with nothing for you right now, from the list. | Settings | - | `state:hide_quiet` `control:Hide quiet lanes` | capture:v=settings |
+| ST-4 | Refresh now | Reads lanes, board and status again at once. | Settings | - | `control:Refresh now` | Y08 |
+
+## Keyboard shortcuts
+
+Shortcuts work only while the panel has focus.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| KB-1 | Shortcuts | / search, ? help, J/K or arrows to move, Enter to open, Esc to go back or clear, R reply, 1-9 pick a choice, Command+Enter send, U unread, E archive, X select. | Panel | - | `export:src/keyboard.mjs#keysImpl` `key:?` `key:j` `key:arrowdown` `key:arrowup` `key:escape` `control:Keyboard shortcuts` | B05, B09, B11 |
+
+## Narrow layout
+
+Below 800 px wide the panel changes shape.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| NL-1 | Inbox sheet | The side menu becomes an Inbox button that opens it as a sheet. | Narrow panel | - | `export:src/ui/navigation.mjs#narrowTopImpl` | S01, S04, S05, capture:v=menu&w=321 |
+
+## Mito mode and the board
+
+**Mito mode** turns on the three board features. A **board note** is a line such as `Question:` or `Notice:` that your agent writes on a board card.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| MM-1 | Board notes | Reads Breadcrumb, Question, Choices, Lane and Notice lines from board cards. | Every view | `BOARD_NOTES` | `var:BOARD_NOTES` | T01, F03, F04, F05 |
+| MM-2 | Receipts setting | Turns delivery receipts on, see RD-7. | Settings in Cells & Morphs | `RECEIPTS` | `var:RECEIPTS` | RC1, RC2 |
+| MM-3 | Title bar button | Mito Inbox in the title bar opens and hides the panel. | Title bar | - | `extension:home` `intent:hide` | capture:v=list |
+
+## Health line
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| HL-1 | Health line | Shows whether Mito is working, the cache state and the time of the last update, or Offline · Retry when a read fails. | Bottom of the side menu | - | `pulse:tabs` `control:Dismiss` | C01, C02, C03 |
+| HL-2 | Changes and sessions | Counts changed files and recent sessions in Settings. | Settings | - | `pulse:git` `pulse:sessions` | capture:v=settings |
+
+## Internal
+
+These parts of the code are not features on their own. Each line says why.
+
+- `export:src/index.mjs#default`: the bundle entry that re-exports the view.
+- `export:src/home.mjs#default`: wires state and data for every feature above.
+- `export:src/actions.mjs#addEntryImpl`: shared helper for list writes used by archive and skip.
+- `export:src/actions.mjs#showImpl`: opens a thread; used by the list and keyboard.
+- `export:src/storage.mjs#CAP`: size limit for saved lists.
+- `export:src/storage.mjs#UNREAD_CAP`: size limit for saved unread marks.
+- `export:src/storage.mjs#STATE_VERSION`: saved-state version for migration.
+- `export:src/storage.mjs#migrateState`: trims and migrates saved state once.
+- `export:src/util.mjs#plain`: strips Markdown marks from text.
+- `state:stateVersion`: saved-state version for migration.
+- `state:needs`: manifest default from 1.x; not read by the view.
+- `state:running`: manifest default from 1.x; not read by the view.
+- `state:quiet`: manifest default from 1.x; not read by the view.
+- `state:new_runs`: manifest default from 1.x; not read by the view.

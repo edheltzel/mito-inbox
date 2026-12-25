@@ -1,0 +1,94 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const root = resolve(".");
+const cases = [
+  {
+    name: "delete the evidence row",
+    file: "docs/features.md",
+    change: (t) => t.replace(/^\| EV-1 \|.*\n/m, ""),
+    expect: "does not name export:src/evidence.mjs#evidenceFor",
+  },
+  {
+    name: "delete the reply row",
+    file: "docs/features.md",
+    change: (t) => t.replace(/^\| RD-2 \|.*\n/m, ""),
+    expect: "does not name intent:reply",
+  },
+  {
+    name: "add an unused export",
+    file: "src/util.mjs",
+    change: (t) => t + "\nexport function unlistedHelper() {}\n",
+    expect: "does not name export:src/util.mjs#unlistedHelper",
+  },
+  {
+    name: "add a button with a new name",
+    file: "mito-home.mjs",
+    change: (t) =>
+      t.replace(
+        '"Refresh now")',
+        '"Refresh now"), button({ onClick: () => {} }, "Export everything")',
+      ),
+    expect: "does not name control:Export everything",
+  },
+  {
+    name: "cite a missing test id",
+    file: "docs/features.md",
+    change: (t) => t.replace("| Y08 |", "| Z99 |"),
+    expect: "cites missing test Z99",
+  },
+];
+const tracked = execFileSync(
+  "git",
+  ["ls-files", "--cached", "--others", "--exclude-standard"],
+  {
+    encoding: "utf8",
+  },
+)
+  .split("\n")
+  .filter(Boolean);
+let failed = false;
+const results = await Promise.all(
+  cases.map(async (c) => {
+    const dir = mkdtempSync(join(tmpdir(), "features-negative-"));
+    for (const file of tracked)
+      cpSync(join(root, file), join(dir, file), { recursive: true });
+    symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
+    symlinkSync(join(root, "test", "vendor"), join(dir, "test", "vendor"));
+    const path = join(dir, c.file);
+    const before = readFileSync(path, "utf8");
+    const after = c.change(before);
+    if (after === before) return { c, ok: false, why: "the change did not apply" };
+    writeFileSync(path, after);
+    const run = spawnSync("node", ["scripts/check-docs.mjs"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    rmSync(dir, { recursive: true, force: true });
+    const out = run.stdout + run.stderr;
+    return {
+      c,
+      ok: run.status === 1 && out.includes(c.expect),
+      why:
+        run.status === 1
+          ? out.includes(c.expect)
+            ? c.expect
+            : "failed for another reason: " + out.trim().split("\n")[0]
+          : "check passed",
+    };
+  }),
+);
+for (const { c, ok, why } of results) {
+  if (!ok) failed = true;
+  console.log((ok ? "ok   " : "FAIL ") + c.name + ": " + why);
+}
+process.exit(failed ? 1 : 0);

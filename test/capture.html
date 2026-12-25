@@ -65,6 +65,9 @@ function App() {
   const setState = async ({ set }) => { state = { ...state, ...set }; tick(); return true; };
   return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [{ text: "lead", fields: { working: "true" } }], sessions: [] } }, setState, open: () => {} });
 }
+const DATA = /Acme Web|Billing API|Mobile App|Docs Site|Checkout redesign|Invoice export|Push certificate|Search index|Flaky login|Dependency audit|Release notes|Ship to|Wait for the load test|Approve|Request changes|#\d+|\bPR\b/;
+const nameOf = (e) => (e.getAttribute("aria-label") || e.getAttribute("title") || e.labels?.[0]?.querySelector("b")?.textContent || e.labels?.[0]?.textContent || e.getAttribute("placeholder") || e.textContent || "").replace(/\s+/g, " ").replace(/\d+/g, "").trim();
+const controlNames = () => [...new Set([...document.querySelectorAll(".home button,.home input,.home textarea,.home select,.home summary,.home [role=button],.home [role=tab],.home [role=menuitem]")].filter((e) => !e.closest(".mail") && e.getClientRects().length).map(nameOf).filter((n) => n && !DATA.test(n)))];
 const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); return !!n; };
 render(h(App), document.getElementById("app"));
 await wait(400);
@@ -82,6 +85,12 @@ if (view === "menu") { await click(".navBtn"); checks.sheet = !!document.querySe
   const chipN = Object.fromEntries([...document.querySelectorAll('.quick [data-filter^="place:"]')].map((p) => [p.textContent.replace(/\d+$/, "").trim(), Number(p.querySelector(".n").textContent)]));
   checks.projectCounts = JSON.stringify(side); checks.projectCountsMatch = Object.keys(side).length >= 3 && Object.entries(side).every(([k, v]) => chipN[k] === v);
 }
+if (view === "evidence") { await click(".mail.thread", "Checkout redesign"); const a = [...document.querySelectorAll(".reader .attachments button")]; checks.attachments = a.length; a[0]?.click(); await wait(); checks.evidence = !!document.querySelector(".evidence"); }
+if (view === "compose") { await click(".mail.thread", "Checkout redesign"); await click(".reader button", "New message"); checks.compose = !!document.querySelector(".home textarea"); }
+if (view === "decisions") { await click(".nav", "Decisions"); checks.decisions = !!document.querySelector(".home"); }
+if (view === "empty") { data.lanes = { lanes: [], projects: [], closed: [] }; data.board = { cards: [] }; tick(); await wait(); }
+if (view === "sheets") { const names = new Set(); for (const id of ["filters", "sort", "group", "help", "actions"]) { const b = [...document.querySelectorAll(".bar button")].find((x) => (x.getAttribute("aria-controls") || x.getAttribute("aria-label") || x.title || x.textContent).toLowerCase().includes(id === "actions" ? "action" : id)); if (!b) continue; b.click(); await wait(); for (const n of controlNames()) names.add(n); b.click(); await wait(); } checks.sheetControls = [...names]; }
+checks.controls = controlNames();
 document.activeElement?.blur?.();
 checks.rows ??= document.querySelectorAll(".mail.thread").length;
 checks.health = (document.querySelector(".health")?.textContent || "").replace(/\s+/g, " ").trim();
