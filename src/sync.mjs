@@ -19,6 +19,7 @@ function coordinator(workspace) {
       key,
       {
         data: undefined,
+        text: undefined,
         error: null,
         at: 0,
         started: 0,
@@ -68,8 +69,16 @@ function coordinator(workspace) {
     r.running = true;
     r.again = false;
     r.started = Date.now();
+    const before = r.error;
+    let changed = false;
     try {
-      r.data = await from.host.engine.read(QUERIES[key], {});
+      const data = await from.host.engine.read(QUERIES[key], {});
+      const text = JSON.stringify(data);
+      changed = text !== r.text;
+      if (changed) {
+        r.data = data;
+        r.text = text;
+      }
       r.error = null;
       r.at = Date.now();
     } catch (e) {
@@ -77,7 +86,7 @@ function coordinator(workspace) {
     }
     r.took = [...r.took, Date.now() - r.started].slice(-5);
     r.running = false;
-    notify();
+    if (changed || r.error !== before) notify();
     if (r.again || (r.error && leader && leader !== from)) read(key);
     else schedule(key);
     if (key === "lanes") KEYS.filter((k) => reads[k].held).forEach(read);

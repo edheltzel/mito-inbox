@@ -76,6 +76,8 @@ async function view(d, s = {}, old = false) {
   render(null, document.getElementById("app"));
   return out;
 }
+let iconCalls = 0;
+const RigHome = mod({ h, hooks: appHooks, icon: (n) => { iconCalls++; return icon(n); }, tokens: T });
 function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
   render(null, document.getElementById("app"));
   const truth = { lanes: { lanes: [lane({ tabId: "Y0", label: "Running lane", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
@@ -89,7 +91,7 @@ function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
   function Rig() {
     const [, t] = hooks.useState(0);
     tickY = () => t((n) => n + 1);
-    return h("div", null, list.filter((m) => m.open).map((m) => h("div", { key: m.tab, "data-rig": m.tab }, h(Home, { host: hosts[m.tab], window: { visible: m.visible, dark: true }, on: ons[m.tab], events: RAW, intent: async () => true, cell: { state: { ...base }, vars: { BOARD_NOTES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }))));
+    return h("div", null, list.filter((m) => m.open).map((m) => h("div", { key: m.tab, "data-rig": m.tab }, h(RigHome, { host: hosts[m.tab], window: { visible: m.visible, dark: true }, on: ons[m.tab], events: RAW, intent: async () => true, cell: { state: { ...base }, vars: { BOARD_NOTES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }))));
   }
   render(h(Rig), document.getElementById("app"));
   return {
@@ -1872,6 +1874,19 @@ const S = {
     const others = spans.filter((r) => r.key !== "lanes").length;
     y.close();
     return { ok: clash === 0 && others >= 4 && lanes.length >= 8, detail: clash + " board or status reads started during a lanes read; " + others + " board/status reads, " + lanes.length + " lanes reads" };
+  },
+  async Y18() {
+    const y = syncRig({});
+    await wait(400);
+    const start = iconCalls;
+    await wait(3000);
+    const idle = iconCalls - start;
+    const reads = y.log.filter((r) => r.key === "lanes").length;
+    y.set([lane({ tabId: "Y18", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y18", question: "Go?" } })]);
+    await wait(700);
+    const moved = y.section("Y18") === "Needs you" && iconCalls > start + idle;
+    y.close();
+    return { ok: idle === 0 && reads >= 6 && moved, detail: idle + " icon calls (renders) in 3 s of unchanged reads over " + reads + " lanes reads; changed data rendered " + moved };
   },
 };
 (async () => {
