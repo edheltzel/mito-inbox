@@ -39,6 +39,8 @@ Worst cases for 2.1: failed 1,540 ms, stopped 1,099 ms, completed 1,365 ms, sett
 
 **Target (2.1/U4): p95 of 1.5 s or less, no misses.** Met for failures, stops, completions and settled asks. **Missed for asks during a burst of ten new lanes**: p95 2,914 ms. During that burst `bot.lanes` reads took 0.5 to 1.8 s in the engine (a lone read takes about 15 ms), and a row cannot appear before the read that carries it returns.
 
+**Accepted:** Ed accepted the burst-ask miss in writing on 2026-12-25. The 2.1 build was installed in his app the same day.
+
 ### Where the remaining time goes
 
 - **Engine publish:** a lane change reaches the lane file a median of 239 ms after the engine's own event time for headless lanes, and 152 ms for desktop asks. The morph cannot shorten this.
