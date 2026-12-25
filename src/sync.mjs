@@ -131,7 +131,7 @@ export function useSync(hooks, { workspace, host, on, events, visible, boardNote
   const [, tick] = hooks.useState(0);
   const mount = hooks.useRef(null);
   const live = { host, on, events, visible: !!visible, boardNotes: !!boardNotes };
-  hooks.useLayoutEffect(() => {
+  hooks.useEffect(() => {
     const handle = coordinatorFor(workspace).join(live, () => tick((n) => n + 1));
     mount.current = handle;
     return () => {
@@ -139,7 +139,7 @@ export function useSync(hooks, { workspace, host, on, events, visible, boardNote
       handle.leave();
     };
   }, [workspace]);
-  hooks.useLayoutEffect(() => {
+  hooks.useEffect(() => {
     mount.current?.update(live);
   }, [workspace, live.visible, live.boardNotes, host, on, events]);
   const sync = coordinatorFor(workspace);

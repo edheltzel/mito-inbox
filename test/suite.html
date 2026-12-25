@@ -2,7 +2,7 @@
 <script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
 </head><body><div id="app"></div><pre id="result"></pre>
 <script type="module">
-import { h, render } from "preact";
+import { h, render, options } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import baseMod from "./out/base-2.0.1.mjs";
@@ -20,7 +20,9 @@ let subs = new Set();
 const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
 const emit = (type, e = {}) => [...subs].filter((s) => s.type === type).forEach((s) => s.cb({ type, ...e }));
 const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if (key === "board" && data.boardError) throw new Error("down"); return data[key]; } };
-const Home = mod({ h, hooks, icon, tokens: T });
+const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
+options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+const Home = mod({ h, hooks: appHooks, icon, tokens: T });
 function App() {
   const [, tick] = hooks.useState(0);
   rerender = () => { emit("turn-done"); tick((n) => n + 1); };
@@ -58,7 +60,7 @@ const sectionOf = (key) => { const n = [...document.querySelectorAll(".mail.thre
 async function view(d, s = {}, old = false) {
   render(null, document.getElementById("app"));
   if (old) {
-    const Old = baseMod({ h, hooks, icon, tokens: T });
+    const Old = baseMod({ h, hooks: appHooks, icon, tokens: T });
     const dd = { lanes: { lanes: d.lanes || [], projects: [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true } };
     const q = { useQuery: (name) => ({ data: dd[name.split(".")[1]], refetch: async () => dd[name.split(".")[1]], isFetching: false }) };
     render(h(Old, { host: { engine: q, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async () => true, cell: { state: { ...base, ...s }, vars: { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }), document.getElementById("app"));
