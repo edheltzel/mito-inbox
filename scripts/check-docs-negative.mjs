@@ -46,6 +46,44 @@ const cases = [
     change: (t) => t.replace("| Y08 |", "| Z99 |"),
     expect: "cites missing test Z99",
   },
+  {
+    name: "add an action to the Thread actions menu",
+    file: "src/ui/reader.mjs",
+    rebuild: true,
+    change: (t) =>
+      t.replace(
+        'button({ onClick: () => triage("Muted") }, icon("bell-off"), "Mute"),',
+        'button({ onClick: () => triage("Muted") }, icon("bell-off"), "Mute"), button({ onClick: () => triage("Snoozed", Date.now() + 3600000) }, icon("clock"), "Snooze one hour"),',
+      ),
+    expect: "does not name control:Snooze one hour",
+  },
+  {
+    name: "add a single-quoted shortcut",
+    file: "src/keyboard.mjs",
+    rebuild: true,
+    change: (t) =>
+      t.replace(
+        '} else if (key === "x") {',
+        "} else if (key === 'a' || key === \"x\") {",
+      ),
+    expect: "does not name key:a",
+  },
+  {
+    name: "add a button in src without rebuilding",
+    file: "src/ui/settings.mjs",
+    change: (t) =>
+      t.replace(
+        '"Refresh now"),',
+        '"Refresh now"), button({ onClick: () => {} }, "Reload workspace"),',
+      ),
+    expect: "mito-home.mjs is older than src/",
+  },
+  {
+    name: "blank a feature's name and description",
+    file: "docs/features.md",
+    change: (t) => t.replace(/^\| ST-4 \| [^|]+ \| [^|]+ \|/m, "| ST-4 |  |  |"),
+    expect: "ST-4 has no feature name",
+  },
 ];
 const tracked = execFileSync(
   "git",
@@ -69,6 +107,7 @@ const results = await Promise.all(
     const after = c.change(before);
     if (after === before) return { c, ok: false, why: "the change did not apply" };
     writeFileSync(path, after);
+    if (c.rebuild) execFileSync("node", ["scripts/build.mjs"], { cwd: dir });
     const run = spawnSync("node", ["scripts/check-docs.mjs"], {
       cwd: dir,
       encoding: "utf8",

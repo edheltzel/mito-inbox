@@ -39,11 +39,23 @@ export function staticInventory(root) {
     for (const m of text.matchAll(/set:\s*\{\s*(\w+)\s*[,}]/g))
       items.add("state:" + m[1]);
   }
-  const keyboard = readFileSync(join(root, "src", "keyboard.mjs"), "utf8");
-  for (const m of keyboard.matchAll(/key\s*===\s*"([^"]+)"/g)) items.add("key:" + m[1]);
-  for (const m of keyboard.matchAll(/\[([^\]]*)\]\.includes\(key\)/g))
-    for (const k of m[1].matchAll(/"([^"]+)"/g)) items.add("key:" + k[1]);
-  for (const m of keyboard.matchAll(/\/\^\[(\d-\d)\]\$\/\.test\(key\)/g))
+  const keyboard = readFileSync(join(root, "src", "keyboard.mjs"), "utf8").replace(
+    /\/\/.*$/gm,
+    "",
+  );
+  const quoted = String.raw`(["'\x60])((?:(?!\1).)+)\1`;
+  const literal = (text) => Array.from(text.matchAll(new RegExp(quoted, "g")), (m) => m[2]);
+  for (const m of keyboard.matchAll(new RegExp(String.raw`\bkey\s*[!=]==?\s*` + quoted, "g")))
+    items.add("key:" + m[2]);
+  for (const m of keyboard.matchAll(new RegExp(quoted + String.raw`\s*[!=]==?\s*key\b`, "g")))
+    items.add("key:" + m[2]);
+  for (const m of keyboard.matchAll(/\[([^\]]*)\]\s*\.includes\(\s*key\s*\)/g))
+    for (const k of literal(m[1])) items.add("key:" + k);
+  for (const m of keyboard.matchAll(new RegExp(String.raw`\bcase\s+` + quoted + String.raw`\s*:`, "g")))
+    items.add("key:" + m[2]);
+  for (const m of keyboard.matchAll(new RegExp(String.raw`\bkey\s*\.\s*startsWith\(\s*` + quoted, "g")))
+    items.add("key:" + m[2] + "*");
+  for (const m of keyboard.matchAll(/\/\^\[([^\]]+)\]\$\/\.test\(\s*key\s*\)/g))
     items.add("key:" + m[1]);
   return items;
 }
@@ -61,6 +73,7 @@ export const VIEWS = [
   ["v=decisions&mode=mito", [1280, 800]],
   ["v=empty", [1280, 800]],
   ["v=sheets", [1280, 800]],
+  ["v=triage", [1280, 800]],
   ["v=menu&w=321", [345, 760]],
 ];
 

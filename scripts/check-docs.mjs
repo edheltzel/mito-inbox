@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { renderedControls, staticInventory, VIEWS } from "../test/feature-inventory.mjs";
+import { bundle } from "./bundle.mjs";
 
 const manifest = JSON.parse(readFileSync("mito-home.json", "utf8"));
 const docs = [
@@ -39,7 +41,12 @@ for (const line of features.split("\n")) {
     .map((c) => c.trim());
   if (cells.length !== 7 || cells[0] === "ID" || /^-+$/.test(cells[0])) continue;
   rows++;
-  const [id, , , , , covers, tests] = cells;
+  const [id, name, what, , , covers, tests] = cells;
+  if (!/^[A-Z]{2}-\d+$/.test(id))
+    fail("docs/features.md has a row without a feature id: " + line.slice(0, 60));
+  if (!name || name === "-") fail("docs/features.md " + id + " has no feature name");
+  if (!what || what === "-" || what.split(/\s+/).length < 4)
+    fail("docs/features.md " + id + " does not say what it does");
   if (ids.has(id)) fail("docs/features.md repeats feature " + id);
   ids.add(id);
   const items = Array.from(covers.matchAll(/`([^`]+)`/g), (m) =>
@@ -58,6 +65,9 @@ for (const line of features.split("\n")) {
 }
 const internal = features.split("## Internal")[1] || "";
 for (const m of internal.matchAll(/^- `([^`]+)`: \S/gm)) claimed.set(m[1], "internal");
+if (readFileSync("mito-home.mjs", "utf8") !== (await bundle()))
+  fail("mito-home.mjs is older than src/; run npm run build");
+execFileSync("sh", ["test/setup.sh"], { stdio: "inherit" });
 const inventory = new Set([...staticInventory("."), ...(await renderedControls("."))]);
 for (const item of inventory)
   if (!claimed.has(item)) fail("docs/features.md does not name " + item);
