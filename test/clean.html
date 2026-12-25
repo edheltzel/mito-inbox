@@ -61,6 +61,13 @@ const S = {
     const bundle = manifest.surface.blocks.some((b) => b.module === "bundle:mito-home.mjs");
     return { ok: off && declared && bundle, detail: JSON.stringify({ defaults, used, bundle }) };
   },
+  async X06() {
+    const page = (manifest.extensions || []).find((e) => e.id === "inbox-page");
+    const side = manifest.surface.blocks[0];
+    const reflex = (manifest.reflexes || []).find((r) => r.open === "extension:inbox-page");
+    const ok = page?.target === "workspace.tab" && page.blocks[0].module === side.module && page.blocks[0].css === side.css && reflex?.keys === "mod+shift+i" && manifest.surface.place === "side" && (manifest.extensions || []).some((e) => e.id === "home" && e.target === "titlebar.after");
+    return { ok, detail: JSON.stringify({ target: page?.target, sameModule: page?.blocks[0].module === side.module, sameCss: page?.blocks[0].css === side.css, keys: reflex?.keys, place: manifest.surface.place }) };
+  },
   async X05() {
     return { ok: errors.length === 0, detail: JSON.stringify(errors.slice(0, 3)) };
   },

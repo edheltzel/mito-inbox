@@ -34,12 +34,12 @@ function App() {
     if (over.length) { window.__rejected = [...(window.__rejected || []), ...over]; return false; }
     state = { ...state, ...set }; tick((n) => n + 1); return true;
   };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: data.sessions || [] } }, setState, open: () => {} });
 }
 const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 function boot(d, s = {}, opts = {}) {
   vars = d.vars === undefined ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : d.vars;
-  data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError };
+  data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError, sessions: d.sessions || [] };
   state = { ...base, ...s };
   hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all", ...opts } } };
   render(null, document.getElementById("app"));
@@ -1978,6 +1978,100 @@ const S = {
     y.close();
     const second = lanes[1];
     return { ok: second !== undefined && second <= 20 + 200 + 30, detail: "board read started at " + board + " ms; queued lanes read (asked at 20 ms) started at " + second + " ms" };
+  },
+  async V01() {
+    boot({ lanes: [lane({ tabId: "V1", label: "Keep me", checkout: "/r/App", phase: "waiting", ask: { askId: "v1", question: "Go?" } })] }, {}, { query: "Keep" });
+    await wait();
+    await click(".mail.thread", "Keep me");
+    const box = document.querySelector(".reader textarea");
+    box.value = "half a reply"; box.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    await click(".switcher button", "To-dos");
+    const away = document.querySelector(".inboxView")?.hidden === true && /later update/.test(document.querySelector(".later")?.textContent || "");
+    await click(".switcher button", "Inbox");
+    const kept = document.querySelector(".reader textarea")?.value;
+    const query = document.querySelector('input[aria-label="Search messages"], .searchBox input')?.value;
+    return { ok: away && kept === "half a reply" && query === "Keep", detail: JSON.stringify({ away, kept, query, view: state.view }) };
+  },
+  async V02() {
+    boot({});
+    await wait();
+    const buttons = [...document.querySelectorAll(".switcher button")];
+    const names = buttons.map((b) => b.getAttribute("aria-label"));
+    const pressed = buttons.map((b) => b.getAttribute("aria-pressed"));
+    buttons[2].focus(); const focused = document.activeElement === buttons[2];
+    buttons[2].click(); await wait();
+    const after = [...document.querySelectorAll(".switcher button")].map((b) => b.getAttribute("aria-pressed"));
+    return { ok: names.join() === "Inbox,To-dos,Plans,Handoffs" && pressed.join() === "true,false,false,false" && focused && after.join() === "false,false,true,false" && state.view === "plans", detail: JSON.stringify({ names, pressed, after, view: state.view }) };
+  },
+  async V03() {
+    boot({ lanes: [lane({ tabId: "V3", label: "Narrow", checkout: "/r/App", phase: "running" })] });
+    const app = document.getElementById("app"); app.style.width = "321px";
+    await wait(150);
+    const home = document.querySelector(".home");
+    const over = home.scrollWidth > home.clientWidth + 1;
+    const spans = [...document.querySelectorAll(".switcher button span")].map((s) => s.getBoundingClientRect().width);
+    const names = [...document.querySelectorAll(".switcher button")].map((b) => b.getAttribute("aria-label"));
+    app.style.width = "";
+    return { ok: !over && spans.every((w) => w <= 1) && names.length === 4, detail: JSON.stringify({ over, spans, names }) };
+  },
+  async V10() {
+    boot({ lanes: [lane({ tabId: "VA", label: "Zebra migration", checkout: "/r/App", phase: "running" })] });
+    await wait();
+    const row = [...document.querySelectorAll(".threadRow")].find((r) => r.textContent.includes("Zebra migration"));
+    row?.querySelector(".rowAct")?.click(); await wait();
+    const search = document.querySelector('.searchBox input');
+    search.value = "zebra"; search.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    const archived = document.querySelector('.past [aria-label="Archived"]');
+    const found = !!archived && archived.textContent.includes("Zebra migration");
+    archived?.querySelector(".mail")?.click(); await wait();
+    const opened = !!document.querySelector(".reader") && document.querySelector(".reader").textContent.includes("Zebra");
+    return { ok: found && opened, detail: JSON.stringify({ found, opened, past: document.querySelector(".past")?.textContent.slice(0, 120) }) };
+  },
+  async V11() {
+    boot({}, { history: [{ receipt: "rV", label: "Mito", key: "rV", project: "App", repo: "/r/App", question: "Deploy?", answer: "Walrus deploy approved", sent: now - 3 * m }], confirmed: ["rV"] }, { query: "walrus" });
+    await wait();
+    const sent = document.querySelector('.past [aria-label="Sent"]');
+    return { ok: !!sent && /Walrus deploy approved/.test(sent.textContent) && /Delivered/.test(sent.textContent), detail: (sent?.textContent || "none").slice(0, 120) };
+  },
+  async V12() {
+    boot({ cards: [{ id: "FV", title: "Log", checkout: "/r/App", column: "doing", updatedAt: now - 9 * m, note: "Failed: rW timeout" }] }, { history: [{ receipt: "rW", label: "Mito", key: "rW", project: "App", repo: "/r/App", question: "Other", answer: "Narwhal plan", sent: now - 2 * m }] }, { query: "narwhal" });
+    await wait();
+    const sent = document.querySelector('.past [aria-label="Sent"]');
+    return { ok: !!sent && /Narwhal plan/.test(sent.textContent) && /Failed/.test(sent.textContent), detail: (sent?.textContent || "none").slice(0, 120) };
+  },
+  async V13() {
+    const yesterday = now - 26 * 60 * m;
+    boot({ closed: [lane({ tabId: "VC", label: "Otter cleanup", checkout: "/r/App", group: "done", outcome: { kind: "done", at: yesterday, line: "cleaned" }, lastActivityAt: yesterday })] }, {}, { query: "otter" });
+    await wait();
+    const closed = document.querySelector('.past [aria-label="Closed lanes"]');
+    return { ok: !!closed && /Otter cleanup/.test(closed.textContent) && /App/.test(closed.textContent), detail: (closed?.textContent || "none").slice(0, 120) };
+  },
+  async V14() {
+    boot({ sessions: [{ text: "Heron refactor session", fields: { id: "s1", updatedAt: String(now - 40 * m), tabId: "t1" } }] }, {}, { query: "heron" });
+    await wait();
+    const group = [...document.querySelectorAll(".past .pastGroup")].find((g) => /Recent sessions in/.test(g.getAttribute("aria-label")));
+    return { ok: !!group && /Heron refactor session/.test(group.textContent) && group.getAttribute("aria-label") === "Recent sessions in App", detail: (group?.getAttribute("aria-label") || "none") + " · " + (group?.textContent || "").slice(0, 80) };
+  },
+  async V15() {
+    boot({ lanes: [lane({ tabId: "VP", label: "Thing", checkout: "/r/Pelican", phase: "running" }), lane({ tabId: "VQ", label: "Other", checkout: "/r/App", phase: "running" })] }, {}, { query: "pelican" });
+    await wait();
+    const btn = [...document.querySelectorAll('.past [aria-label="Projects"] button')].find((b) => /Pelican/.test(b.textContent));
+    btn?.click(); await wait();
+    const shown = rows().map((r) => r.text);
+    return { ok: !!btn && shown.length === 1 && /Thing/.test(shown[0]), detail: JSON.stringify({ button: btn?.textContent, shown }) };
+  },
+  async V16() {
+    const sessions = Array.from({ length: 400 }, (_, i) => ({ text: "Session " + i + " about things", fields: { id: "s" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
+    const history = Array.from({ length: 200 }, (_, i) => ({ receipt: "h" + i, label: "Mito", key: "h" + i, project: "App", repo: "/r/App", question: "Q" + i, answer: "Answer about things " + i, sent: now - i * m }));
+    boot({ sessions }, { history, confirmed: history.map((x) => x.receipt) });
+    await wait(200);
+    const search = document.querySelector(".searchBox input");
+    const t0 = performance.now();
+    search.value = "things"; search.dispatchEvent(new Event("input", { bubbles: true }));
+    while (!document.querySelector(".past .pastGroup")) await new Promise((r) => setTimeout(r, 0));
+    const ms = performance.now() - t0;
+    const counts = [...document.querySelectorAll(".past .pastGroup")].map((g) => g.getAttribute("aria-label") + ":" + g.querySelector(".count")?.textContent);
+    return { ok: ms < 50, detail: Math.round(ms) + " ms to draw Past for 400 sessions and 200 replies · " + counts.join(", ") };
   },
 };
 (async () => {

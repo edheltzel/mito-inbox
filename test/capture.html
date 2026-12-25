@@ -57,7 +57,7 @@ const engine = { read: async (q) => data[q.split(".")[1]] };
 const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
 options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 const Home = mod({ h, hooks: appHooks, icon, tokens: T });
-const hot = { data: { inbox: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
+const hot = { data: { inbox: { query: P.get("q") || "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
 let tick = () => {};
 function App() {
   const [, setTick] = hooks.useState(0);
@@ -88,6 +88,8 @@ if (view === "menu") { await click(".navBtn"); checks.sheet = !!document.querySe
 if (view === "evidence") { await click(".mail.thread", "Checkout redesign"); const a = [...document.querySelectorAll(".reader .attachments button")]; checks.attachments = a.length; a[0]?.click(); await wait(); checks.evidence = !!document.querySelector(".evidence"); }
 if (view === "compose") { await click(".mail.thread", "Checkout redesign"); await click(".reader button", "New message"); checks.compose = !!document.querySelector(".home textarea"); }
 if (view === "triage") { const names = new Set(); const open = async () => { if (!document.querySelector(".sheet.triage")) { document.querySelector('.reader button[aria-label="Thread actions"]')?.click(); await wait(); } for (const n of controlNames()) names.add(n); }; await click(".mail.thread", "Checkout redesign"); await open(); await click(".sheet.triage button", "Mute"); await click(".mail.thread", "Checkout redesign"); await open(); checks.sheetControls = [...names]; checks.returned = names.has("Return to inbox"); }
+if (view === "todos") { await click(".switcher button", "To-dos"); checks.later = !!document.querySelector(".later"); }
+if (view === "past") { checks.past = !!document.querySelector(".past"); }
 if (view === "decisions") { await click(".nav", "Decisions"); checks.decisions = !!document.querySelector(".home"); }
 if (view === "empty") { data.lanes = { lanes: [], projects: [], closed: [] }; data.board = { cards: [] }; tick(); await wait(); }
 if (view === "sheets") { const names = new Set(); for (const id of ["filters", "sort", "group", "help", "actions"]) { const b = [...document.querySelectorAll(".bar button")].find((x) => (x.getAttribute("aria-controls") || x.getAttribute("aria-label") || x.title || x.textContent).toLowerCase().includes(id === "actions" ? "action" : id)); if (!b) continue; b.click(); await wait(); for (const n of controlNames()) names.add(n); b.click(); await wait(); } checks.sheetControls = [...names]; }

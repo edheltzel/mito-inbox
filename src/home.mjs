@@ -46,6 +46,9 @@ import {
 } from "./actions.mjs";
 import { allConvosImpl, statsImpl } from "./threads.mjs";
 import { useSync } from "./sync.mjs";
+import { pastMatches } from "./search.mjs";
+import { pastImpl } from "./ui/past.mjs";
+import { laterImpl, switcherImpl } from "./ui/shell.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
 
 export default ({ h, hooks, icon, tokens }) =>
@@ -1704,7 +1707,30 @@ export default ({ h, hooks, icon, tokens }) =>
       refresh,
       setState,
     }));
+    const past =
+      folder === 0 &&
+      pastImpl(() => ({
+        button,
+        cfg,
+        clock,
+        context,
+        h,
+        item,
+        labelOf,
+        past: pastMatches({
+          query: options.query,
+          archived: archivedConvos,
+          outbox,
+          closed: lanes.data?.closed || [],
+          sessions: cell.rows?.sessions || [],
+          places: projectNames,
+          labelOf,
+        }),
+        setOptions,
+        threadItem,
+      }));
     const threads = threadsImpl(() => ({
+      past,
       allNeeds,
       archivedList,
       available,
@@ -1827,74 +1853,83 @@ export default ({ h, hooks, icon, tokens }) =>
       }));
     }
     const reading = !!(selected || compose);
+    const view = cell.state.view || "inbox";
     return h(
       "div",
-      { "data-mito-home": "" },
+      { "data-mito-home": "", "data-view": view },
       h(
         "div",
         theme,
         h("style", null, threadStyle),
-        topbar,
-        (lanes.error || board.error || errors > 0) &&
-          h(
-            "p",
-            { role: "status" },
-            lanes.error || board.error
-              ? h(
-                  "span",
-                  null,
-                  "Showing last known messages · " +
-                    (lanes.error ? "lanes" : "board") +
-                    " unavailable",
-                  button({ onClick: () => refresh.current() }, "Retry"),
-                )
-              : errors + " failed",
-          ),
-        note &&
-          h(
-            "p",
-            { role: "status", className: "toast" },
-            text(note.text),
-            (note.list || note.undo) &&
-              button(
-                {
-                  onClick: () => {
-                    if (note.undo) {
-                      setState({ set: note.undo(cell.state) });
-                      tell(null);
-                      return;
-                    }
-                    setState({
-                      set: {
-                        [note.list]: [
-                          ...(cell.state[note.list] || []).filter(
-                            (e) => e !== note.entry,
-                          ),
-                          ...(note.evicted || []),
-                        ].slice(0, CAP),
-                      },
-                    });
-                    tell(null);
-                  },
-                },
-                icon("undo-2"),
-                "Undo",
-              ),
-            iconButton("Dismiss", "x", () => tell(null)),
-          ),
-        failure && !reading && h("p", { role: "alert", className: "saveError" }, failure),
+        switcherImpl(() => ({ h, icon, setState, view })),
+        laterImpl(() => ({ h, view })),
         h(
           "div",
-          {
-            className:
-              "layout" +
-              (reading ? " reading" : "") +
-              (cell.state.layout === "Split" ? " split" : " focus"),
-          },
-          narrowTop,
-          rail,
-          threads,
-          reading && detail(),
+          { className: "inboxView", hidden: view !== "inbox" },
+          topbar,
+          (lanes.error || board.error || errors > 0) &&
+            h(
+              "p",
+              { role: "status" },
+              lanes.error || board.error
+                ? h(
+                    "span",
+                    null,
+                    "Showing last known messages · " +
+                      (lanes.error ? "lanes" : "board") +
+                      " unavailable",
+                    button({ onClick: () => refresh.current() }, "Retry"),
+                  )
+                : errors + " failed",
+            ),
+          note &&
+            h(
+              "p",
+              { role: "status", className: "toast" },
+              text(note.text),
+              (note.list || note.undo) &&
+                button(
+                  {
+                    onClick: () => {
+                      if (note.undo) {
+                        setState({ set: note.undo(cell.state) });
+                        tell(null);
+                        return;
+                      }
+                      setState({
+                        set: {
+                          [note.list]: [
+                            ...(cell.state[note.list] || []).filter(
+                              (e) => e !== note.entry,
+                            ),
+                            ...(note.evicted || []),
+                          ].slice(0, CAP),
+                        },
+                      });
+                      tell(null);
+                    },
+                  },
+                  icon("undo-2"),
+                  "Undo",
+                ),
+              iconButton("Dismiss", "x", () => tell(null)),
+            ),
+          failure &&
+            !reading &&
+            h("p", { role: "alert", className: "saveError" }, failure),
+          h(
+            "div",
+            {
+              className:
+                "layout" +
+                (reading ? " reading" : "") +
+                (cell.state.layout === "Split" ? " split" : " focus"),
+            },
+            narrowTop,
+            rail,
+            threads,
+            reading && detail(),
+          ),
         ),
       ),
     );

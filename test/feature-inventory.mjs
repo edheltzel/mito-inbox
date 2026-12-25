@@ -29,7 +29,7 @@ export function staticInventory(root) {
   for (const name of Object.keys(manifest.intents || {})) items.add("intent:" + name);
   for (const ext of manifest.extensions || []) items.add("extension:" + ext.id);
   for (const reflex of manifest.reflexes || [])
-    items.add("reflex:" + (reflex.id || reflex.name));
+    items.add("reflex:" + (reflex.id || reflex.keys));
   for (const pulse of manifest.pulses || []) items.add("pulse:" + pulse.id);
   for (const name of Object.keys(manifest.state || {})) items.add("state:" + name);
   for (const [, text] of code) {
@@ -99,6 +99,9 @@ export const VIEWS = [
   ["v=empty", [1280, 800]],
   ["v=sheets", [1280, 800]],
   ["v=triage", [1280, 800]],
+  ["v=past&q=release", [1280, 800]],
+  ["v=todos", [1280, 800]],
+  ["v=list&w=321", [345, 760]],
   ["v=menu&w=321", [345, 760]],
 ];
 

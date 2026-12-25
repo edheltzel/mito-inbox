@@ -89,6 +89,9 @@ Every feature, with what it does and where to find it, is listed in [Features](d
 - **Bulk edit.** x toggles a row, Shift+click selects a range, Esc clears. The bar offers Archive, Mark read, Mark unread, Skip and Move to Inbox, with one Undo toast per action.
 - **Failed and stopped lanes.** They sit in Earlier by default. Settings > Show failed and stopped lanes under Updates makes each one an unread update with its reason, and counts failures in the "failed" total. A lane that still asks you something stays under Needs you.
 - **Action buttons.** Settings > Action buttons: Text only, Icons and text, or Icons only. Narrow panels always use icons with tooltips.
+- **Views.** The switcher at the top moves between Inbox, To-dos, Plans and Handoffs. To-dos, Plans and Handoffs arrive in a later update.
+- **Full page.** Command+Shift+I opens the Inbox as its own page in the main window. The side panel stays as it is.
+- **Past.** With text in the search box, a Past section lists matching archived threads, saved replies, closed lanes, recent sessions and projects.
 - **Shortcuts.** / search, ? help, J/K and Enter to open, Esc to return, R reply, number keys to choose, Command+Enter to send. They are scoped to the panel.
 
 Focus is the default layout. Settings > Layout > Split keeps the thread next to the list where space permits.

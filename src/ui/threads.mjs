@@ -15,6 +15,7 @@ export function threadsImpl(ctx) {
     normal,
     notices,
     optionsList,
+    past,
     pickedCount,
     projects,
     quiet,
@@ -106,6 +107,7 @@ export function threadsImpl(ctx) {
                     false,
                   ),
               ],
+    past,
   );
 }
 
