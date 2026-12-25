@@ -1,6 +1,16 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { execFile } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync as read,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 
 const files = (dir) =>
   readdirSync(dir).flatMap((name) => {
@@ -107,15 +117,42 @@ export const VIEWS = [
 ];
 
 export async function renderedControls(root) {
+  const inputs = [
+    "mito-home.mjs",
+    "mito-home.json",
+    "test/capture.html",
+    "test/icon-names.json",
+    "test/feature-inventory.mjs",
+    "test/vendor/preact.module.js",
+    "test/vendor/hooks.module.js",
+  ];
+  const hash = createHash("sha256");
+  for (const file of inputs) hash.update(file + "\0" + read(join(root, file)));
+  const cache = join(
+    root,
+    "test",
+    "out",
+    "controls-" + hash.digest("hex").slice(0, 16) + ".json",
+  );
+  if (existsSync(cache)) return new Set(JSON.parse(read(cache, "utf8")));
+  const items = await renderControls(root);
+  mkdirSync(dirname(cache), { recursive: true });
+  writeFileSync(cache, JSON.stringify([...items]));
+  return items;
+}
+
+async function renderControls(root) {
   const chrome =
     process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const page = "file://" + resolve(root, "test", "capture.html");
   const dump = (query, [width, height]) =>
-    new Promise((done, failed) =>
+    new Promise((done, failed) => {
+      const profile = mkdtempSync(join(tmpdir(), "inbox-inventory-"));
       execFile(
         chrome,
         [
           "--headless",
+          "--user-data-dir=" + profile,
           "--allow-file-access-from-files",
           "--hide-scrollbars",
           "--virtual-time-budget=15000",
@@ -125,15 +162,22 @@ export async function renderedControls(root) {
         ],
         { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
         (error, stdout) => {
+          rmSync(profile, { recursive: true, force: true });
           const raw = /data-check="([^"]*)"/.exec(stdout || "")?.[1];
           if (!raw) return failed(new Error("the panel did not render for " + query));
           done(JSON.parse(raw.replaceAll("&quot;", '"').replaceAll("&amp;", "&")));
         },
-      ),
-    );
+      );
+    });
   const items = new Set();
-  for (const checks of await Promise.all(VIEWS.map(([query, size]) => dump(query, size))))
-    for (const name of [...(checks.controls || []), ...(checks.sheetControls || [])])
-      items.add("control:" + name);
+  const queue = [...VIEWS];
+  const worker = async () => {
+    for (let view = queue.shift(); view; view = queue.shift()) {
+      const checks = await dump(...view);
+      for (const name of [...(checks.controls || []), ...(checks.sheetControls || [])])
+        items.add("control:" + name);
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
   return items;
 }

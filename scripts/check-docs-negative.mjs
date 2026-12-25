@@ -134,6 +134,7 @@ const results = await Promise.all(
       cpSync(join(root, file), join(dir, file), { recursive: true });
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
     symlinkSync(join(root, "test", "vendor"), join(dir, "test", "vendor"));
+    symlinkSync(join(root, "test", "out"), join(dir, "test", "out"));
     const path = join(dir, c.file);
     const before = readFileSync(path, "utf8");
     const after = c.change(before);

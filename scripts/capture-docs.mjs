@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const chrome =
   process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -82,8 +90,10 @@ for (const theme of ["dark", "light"]) {
   for (const shot of shots) {
     const url = page + "?" + shot.query + "&theme=" + theme;
     const [width, height] = shot.size;
+    const profile = mkdtempSync(join(tmpdir(), "inbox-capture-"));
     const base = [
       "--headless",
+      "--user-data-dir=" + profile,
       "--allow-file-access-from-files",
       "--hide-scrollbars",
       "--virtual-time-budget=15000",
@@ -95,6 +105,8 @@ for (const theme of ["dark", "light"]) {
       maxBuffer: 64 * 1024 * 1024,
     });
     const raw = /data-check="([^"]*)"/.exec(dom)?.[1] || "{}";
+    if (process.argv.includes("--check"))
+      rmSync(profile, { recursive: true, force: true });
     const checks = JSON.parse(raw.replaceAll("&quot;", '"'));
     const ok =
       shot.expect(checks) &&
@@ -112,6 +124,7 @@ for (const theme of ["dark", "light"]) {
     execFileSync(chrome, [...base, "--screenshot=" + resolve(file), url], {
       stdio: "ignore",
     });
+    rmSync(profile, { recursive: true, force: true });
     try {
       execFileSync("optipng", ["-quiet", "-o2", file]);
     } catch {}
