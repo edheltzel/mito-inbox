@@ -82,7 +82,7 @@ function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
   const log = [], ys = new Set();
   const list = ["A", "B"].slice(0, mounts).map((tab) => ({ tab, visible, open: true }));
   let tickY = () => {};
-  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; log.push({ key, at: Date.now(), tab }); const snap = structuredClone(truth[key]); await wait(latency[key] || 0); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
+  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; log.push({ key, at: Date.now(), tab }); const snap = structuredClone(truth[key]); const n = log.filter((r) => r.key === key).length; await wait(typeof latency[key] === "function" ? latency[key](n) : latency[key] || 0); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
   const hosts = Object.fromEntries(list.map((m) => [m.tab, hostFor(m.tab)]));
   const onFor = (tab) => (type, cb) => { const s = { type, cb, tab }; ys.add(s); return () => ys.delete(s); };
   const ons = Object.fromEntries(list.map((m) => [m.tab, onFor(m.tab)]));
@@ -1851,6 +1851,15 @@ const S = {
     const needs = (v) => v.rows.filter((r) => r.section === "Needs you").map((r) => r.key).sort().join(",");
     const ok = needs(on).includes("/K4") && needs(on).includes("/K5") && needs(on) === needs(base) && on.needs === base.needs;
     return { ok, detail: "Needs you on " + needs(on) + " (" + on.needs + "), 2.0.1 " + needs(base) + " (" + base.needs + ")" };
+  },
+  async Y16() {
+    const y = syncRig({ latency: { lanes: (n) => (n === 4 ? 1500 : 20) } });
+    await wait(6000);
+    const starts = y.log.filter((r) => r.key === "lanes").map((r) => r.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    y.close();
+    const slow = gaps[3];
+    return { ok: gaps.length >= 8 && slow < 1600 && gaps.slice(4).every((g) => g <= 600), detail: "lanes gaps " + gaps.join(",") + " ms around one 1500 ms read" };
   },
 };
 (async () => {

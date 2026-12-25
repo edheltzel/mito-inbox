@@ -7,7 +7,7 @@ const EVENTS = {
   "turn-done": ["lanes", "board"],
   "task-update": ["lanes"],
 };
-const EVERY = { lanes: 1000, board: 5000, notes: 2000, status: 5000 };
+const EVERY = { lanes: 500, board: 5000, notes: 2000, status: 5000 };
 const BACKOFF = 4;
 const coordinators = new Map();
 let mountIds = 0;
@@ -22,7 +22,7 @@ function coordinator(workspace) {
         error: null,
         at: 0,
         started: 0,
-        took: 0,
+        took: [],
         running: false,
         again: false,
       },
@@ -46,7 +46,8 @@ function coordinator(workspace) {
     stop(key);
     if (!leader) return;
     const r = reads[key];
-    const wait = Math.max(every(key), BACKOFF * r.took);
+    const took = [...r.took].sort((a, b) => a - b)[r.took.length >> 1] || 0;
+    const wait = Math.max(every(key), BACKOFF * took);
     timers[key] = setTimeout(() => read(key), Math.max(0, r.started + wait - Date.now()));
   }
   async function read(key) {
@@ -68,7 +69,7 @@ function coordinator(workspace) {
     } catch (e) {
       r.error = e instanceof Error ? e : new Error(String(e));
     }
-    r.took = Date.now() - r.started;
+    r.took = [...r.took, Date.now() - r.started].slice(-5);
     r.running = false;
     notify();
     if (r.again || (r.error && leader && leader !== from)) read(key);
