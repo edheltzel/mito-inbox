@@ -2,9 +2,11 @@
 <script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
 </head><body><div id="app"></div><pre id="result"></pre>
 <script type="module">
-import { h, render } from "preact";
+import { h, render, options } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
+import baseMod from "./out/base-2.0.1.mjs";
+import { useSync } from "../src/sync.mjs";
 import { v14, v15, v16 } from "./fixtures/states.mjs";
 import manifest from "../mito-home.json" with { type: "json" };
 const findCss = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = findCss(v); if (r) return r; } } return ""; };
@@ -14,11 +16,17 @@ const now = Date.now(), m = 60000, iso = (t) => new Date(t).toISOString();
 const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
 let data, state, hot, rerender, vars;
-const engine = { useQuery: (q) => { const key = q.split(".")[1]; if (key === "board" && data.boardError) return { data: undefined, error: new Error("down"), refetch: async () => {}, isFetching: false }; return { data: data[key], refetch: async () => {}, isFetching: false }; } };
-const Home = mod({ h, hooks, icon, tokens: T });
+const RAW = ["turn-start", "turn-done", "task-update", "ask-user", "ask-resolved"];
+let subs = new Set();
+const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
+const emit = (type, e = {}) => [...subs].filter((s) => s.type === type).forEach((s) => s.cb({ type, ...e }));
+const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if (key === "board" && data.boardError) throw new Error("down"); return data[key]; } };
+const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
+options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+const Home = mod({ h, hooks: appHooks, icon, tokens: T });
 function App() {
   const [, tick] = hooks.useState(0);
-  rerender = () => tick((n) => n + 1);
+  rerender = () => { emit("turn-done"); tick((n) => n + 1); };
   const setState = async ({ set }) => {
     window.__writes = (window.__writes || 0) + 1;
     if (window.__failWrites) return false;
@@ -26,7 +34,7 @@ function App() {
     if (over.length) { window.__rejected = [...(window.__rejected || []), ...over]; return false; }
     state = { ...state, ...set }; tick((n) => n + 1); return true;
   };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
 }
 const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 function boot(d, s = {}, opts = {}) {
@@ -34,6 +42,7 @@ function boot(d, s = {}, opts = {}) {
   data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError };
   state = { ...base, ...s };
   hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all", ...opts } } };
+  render(null, document.getElementById("app"));
   render(h(App), document.getElementById("app"));
 }
 const rows = () => [...document.querySelectorAll(".mail.thread")].map((b) => ({ key: b.dataset.key, text: b.textContent, unread: b.classList.contains("unread") }));
@@ -41,6 +50,62 @@ const byText = (sel, text) => [...document.querySelectorAll(sel)].find((n) => n.
 const click = async (sel, text) => { const n = text ? byText(sel, text) : document.querySelector(sel); if (!n) throw new Error("missing " + sel + " " + (text || "")); n.click(); await wait(); };
 const back = async () => { await click(".reader header button", "Back"); };
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
+const failedLane = (id, o = {}) => lane({ tabId: id, label: "Broken lane " + id, checkout: "/r/App", phase: "failed", group: "failed", lastError: "boom", lastActivityAt: now - 3 * m, outcome: { kind: "failed", at: now - 3 * m, line: "boom" }, ...o });
+const stoppedLane = (id, o = {}) => lane({ tabId: id, label: "Halted lane " + id, checkout: "/r/App", phase: "idle", group: "idle", lastActivityAt: now - 4 * m, outcome: { kind: "stopped", at: now - 4 * m, line: "halted by user" }, ...o });
+const fyiData = () => ({
+  lanes: [failedLane("A1"), stoppedLane("A2"), lane({ tabId: "A3", label: "Done lane", checkout: "/r/App", group: "done", outcome: { kind: "done", at: now - 2 * m, line: "shipped" } }), lane({ tabId: "A4", label: "Asking lane", checkout: "/r/App", phase: "waiting", ask: { askId: "a4", question: "Go?" } }), failedLane("A5", { phase: "waiting", ask: { askId: "a5", question: "Retry?" } }), stoppedLane("A6", { phase: "waiting", ask: { askId: "a6", question: "Resume?" } })],
+  cards: [{ id: "K9", title: "Card K9", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Which?\nChoices: A | B\nLane: A7" }],
+  closed: [lane({ tabId: "A8", label: "Closed lane", checkout: "/r/App", outcome: { kind: "done", at: now - m, line: "closed ok" } })],
+});
+const sectionOf = (key) => { const n = [...document.querySelectorAll(".mail.thread")].find((b) => b.dataset.key === key); return n ? n.closest("section")?.querySelector(".heading")?.textContent.replace(/\d+$/, "").trim() || null : null; };
+async function view(d, s = {}, old = false) {
+  render(null, document.getElementById("app"));
+  if (old) {
+    const Old = baseMod({ h, hooks: appHooks, icon, tokens: T });
+    const dd = { lanes: { lanes: d.lanes || [], projects: [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true } };
+    const q = { useQuery: (name) => ({ data: dd[name.split(".")[1]], refetch: async () => dd[name.split(".")[1]], isFetching: false }) };
+    render(h(Old, { host: { engine: q, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async () => true, cell: { state: { ...base, ...s }, vars: { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }), document.getElementById("app"));
+  } else boot(d, s);
+  await wait(150);
+  const out = {
+    rows: rows().map((r) => ({ key: r.key, section: sectionOf(r.key), unread: r.unread, text: r.text.slice(0, 80) })),
+    headings: [...document.querySelectorAll(".heading")].map((n) => n.textContent.trim()),
+    badges: [...document.querySelectorAll("nav .badge, .quick .count")].map((n) => n.textContent.trim()),
+    failed: (document.getElementById("app").textContent.match(/\d+ failed/) || [""])[0],
+    needs: rows().filter((r) => sectionOf(r.key) === "Needs you").length,
+  };
+  render(null, document.getElementById("app"));
+  return out;
+}
+let iconCalls = 0;
+const RigHome = mod({ h, hooks: appHooks, icon: (n) => { iconCalls++; return icon(n); }, tokens: T });
+function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1, closed = [] } = {}) {
+  render(null, document.getElementById("app"));
+  const truth = { lanes: { lanes: [lane({ tabId: "Y0", label: "Running lane", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
+  const log = [], ys = new Set();
+  const list = ["A", "B"].slice(0, mounts).map((tab) => ({ tab, visible, open: !closed.includes(tab) }));
+  let tickY = () => {};
+  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; const entry = { key, at: Date.now(), tab }; log.push(entry); const snap = structuredClone(truth[key]); const n = log.filter((r) => r.key === key).length; await wait(typeof latency[key] === "function" ? latency[key](n) : latency[key] || 0); entry.end = Date.now(); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
+  const hosts = Object.fromEntries(list.map((m) => [m.tab, hostFor(m.tab)]));
+  const onFor = (tab) => (type, cb) => { const s = { type, cb, tab }; ys.add(s); return () => ys.delete(s); };
+  const ons = Object.fromEntries(list.map((m) => [m.tab, onFor(m.tab)]));
+  function Rig() {
+    const [, t] = hooks.useState(0);
+    tickY = () => t((n) => n + 1);
+    return h("div", null, list.filter((m) => m.open).map((m) => h("div", { key: m.tab, "data-rig": m.tab }, h(RigHome, { host: hosts[m.tab], window: { visible: m.visible, dark: true }, on: ons[m.tab], events: RAW, intent: async () => true, cell: { state: { ...base }, vars: { BOARD_NOTES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }))));
+  }
+  render(h(Rig), document.getElementById("app"));
+  return {
+    log, fail,
+    set: (lanes) => { truth.lanes = { lanes, projects: [], closed: [] }; },
+    emit: (type) => [...ys].filter((s) => s.type === type).forEach((s) => s.cb({ type, checkout: "/r/App" })),
+    show: (i, v) => { list[i].visible = v; tickY(); },
+    drop: (i) => { list[i].open = false; tickY(); },
+    add: (i) => { list[i].open = true; tickY(); },
+    section: (tabId) => { const rig = document.querySelector("[data-rig]:last-child") || document; const n = [...rig.querySelectorAll(".mail.thread")].find((b) => b.dataset.key?.endsWith("/" + tabId) && b.getClientRects().length); return n ? n.closest("section")?.querySelector(".heading")?.textContent.replace(/\d+$/, "").trim() || null : null; },
+    close: () => render(null, document.getElementById("app")),
+  };
+}
 const S = {
   async F01() {
     boot({ lanes: [lane({ tabId: "L1", label: "Fix bug", checkout: "/r/App", phase: "running" }), lane({ tabId: "L2", label: "Fix bug", checkout: "/r/App", phase: "running" })], closed: [], cards: [{ id: "C1", title: "Fix bug", laneTabId: "L1", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }] });
@@ -1626,9 +1691,298 @@ const S = {
       return { ok: wide.scrolls && narrow.scrolls && wide.inside && narrow.inside && wide.abovReply && narrow.abovReply, detail: JSON.stringify({ wide, narrow }) };
     } finally { app.style.width = ""; style.remove(); }
   },
+  async Y01() {
+    const y = syncRig({ latency: { lanes: 300 } });
+    await wait(400);
+    y.set([lane({ tabId: "Y1", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y1", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.log.length = 0;
+    y.emit("ask-user");
+    await wait(100);
+    y.emit("ask-user"); y.emit("task-update"); y.emit("turn-start");
+    await wait(260);
+    const lanesReads = y.log.filter((r) => r.key === "lanes").map((r) => r.at - t0);
+    const replay = lanesReads.filter((t) => t >= 280 && t <= 340).length;
+    const extra = lanesReads.filter((t) => t > 20 && t < 280).length;
+    await wait(400);
+    const under = y.section("Y1");
+    y.close();
+    return { ok: replay === 1 && extra === 0 && under === "Needs you" && lanesReads[0] < 20, detail: "lanes reads at " + lanesReads.join(",") + " ms; replay " + replay + "; row under " + under };
+  },
+  async Y02() {
+    const y = syncRig({ visible: false });
+    await wait(1500);
+    const hidden = y.log.length;
+    y.set([lane({ tabId: "Y2", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y2", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.show(0, true);
+    await wait(60);
+    const first = ["lanes", "board", "status"].map((k) => y.log.find((r) => r.key === k)?.at - t0);
+    const shown = y.section("Y2") === "Needs you";
+    y.close();
+    return { ok: hidden === 0 && first.every((t) => t >= 0 && t < 30) && shown, detail: "reads while hidden " + hidden + "; first reads after show " + first.join(",") + " ms; row " + shown };
+  },
+  async Y03() {
+    const y = syncRig({ latency: { board: 3000, lanes: 50 } });
+    await wait(200);
+    y.set([lane({ tabId: "Y3", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y3", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.emit("turn-done");
+    let at = 0;
+    while (Date.now() - t0 < 1500) { if (y.section("Y3") === "Needs you") { at = Date.now() - t0; break; } await wait(5); }
+    y.close();
+    return { ok: at > 0 && at < 300, detail: "row moved after " + at + " ms while the board read takes 3000 ms (lanes waits at most 200 ms behind it)" };
+  },
+  async Y04() {
+    const y = syncRig({});
+    await wait(300);
+    y.show(0, false);
+    await wait(50);
+    y.log.length = 0;
+    y.emit("ask-user");
+    await wait(6000);
+    const n = y.log.length;
+    y.close();
+    return { ok: n === 0, detail: n + " reads in 6 s while hidden" };
+  },
+  async Y05() {
+    const y = syncRig({ latency: { lanes: 400 } });
+    await wait(500);
+    y.log.length = 0;
+    await wait(5000);
+    const starts = y.log.filter((r) => r.key === "lanes").map((r) => r.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    await wait(420);
+    const before = y.log.length;
+    const t0 = Date.now();
+    y.emit("ask-user");
+    await wait(10);
+    const event = y.log.slice(before).find((r) => r.key === "lanes");
+    const now0 = event ? event.at - t0 : -1;
+    y.close();
+    return { ok: gaps.length >= 2 && gaps.every((g) => g >= 1590) && now0 >= 0 && now0 < 10, detail: "timer gaps " + gaps.join(",") + " ms; event read after " + now0 + " ms" };
+  },
+  async Y06() {
+    const count = async (mounts) => {
+      const y = syncRig({ mounts });
+      await wait(200); y.log.length = 0; await wait(4000);
+      const timed = y.log.filter((r) => r.key === "lanes").length;
+      const before = y.log.length;
+      y.emit("turn-done"); await wait(50);
+      const event = y.log.length - before;
+      const tabs = new Set(y.log.map((r) => r.tab)).size;
+      y.close();
+      return { timed, event, tabs };
+    };
+    const a = await count(1), b = await count(2);
+    return { ok: Math.abs(a.timed - b.timed) <= 1 && a.event === b.event && b.tabs === 1, detail: "lanes reads in 4 s " + a.timed + " vs " + b.timed + "; reads per event " + a.event + " vs " + b.event + "; reading mounts " + b.tabs };
+  },
+  async Y07() {
+    const y = syncRig({ mounts: 2 });
+    await wait(300);
+    const lead = y.log.at(-1)?.tab;
+    y.drop(0);
+    await wait(50);
+    y.log.length = 0;
+    y.set([lane({ tabId: "Y7", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y7", question: "Go?" } })]);
+    await wait(1300);
+    const by = [...new Set(y.log.map((r) => r.tab))];
+    const shown = y.section("Y7") === "Needs you";
+    y.close();
+    return { ok: lead === "A" && by.length === 1 && by[0] === "B" && shown, detail: "leader " + lead + " closed; reads by " + by.join(",") + "; row " + shown };
+  },
+  async Y08() {
+    const y = syncRig({ fail: { lanes: true } });
+    await wait(200);
+    const down = /Cannot reach Mito/.test(document.getElementById("app").textContent);
+    y.fail.lanes = false;
+    y.set([lane({ tabId: "Y8", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y8", question: "Go?" } })]);
+    await click("button", "Retry");
+    await wait(100);
+    const shown = y.section("Y8") === "Needs you";
+    y.close();
+    return { ok: down && shown, detail: "error shown " + down + "; after Retry row " + shown };
+  },
+  async Y09() {
+    const pulses = (manifest.pulses || []).map((p) => p.id + ":" + p.url + ":" + p.every).join(" ");
+    const want = "git:engine://git/changes:60 sessions:engine://sessions/recent:60 tabs:engine://tabs/open:5";
+    const helpers = ["helper", "helpers", "process", "server", "serve"].filter((k) => k in manifest);
+    const y = syncRig({});
+    await wait(300); y.log.length = 0; await wait(2000);
+    const other = y.log.filter((r) => !["lanes", "board", "status"].includes(r.key)).length;
+    y.close();
+    return { ok: pulses === want && !helpers.length && other === 0, detail: "pulses " + pulses + "; helpers " + helpers.join(",") + "; add-on reads " + other };
+  },
+  async Y10() {
+    const base = await view(fyiData(), {}, true);
+    const now0 = await view(fyiData(), {}, false);
+    const same = JSON.stringify(base) === JSON.stringify(now0);
+    return { ok: same && base.rows.length >= 6, detail: same ? base.rows.length + " rows, sections and counts match 2.0.1" : "2.0.1 " + JSON.stringify(base).slice(0, 300) + " / now " + JSON.stringify(now0).slice(0, 300) };
+  },
+  async Y11() {
+    const v = await view({ lanes: [failedLane("F1")] }, { show_failures: true });
+    const r = v.rows.find((x) => x.key.endsWith("/F1"));
+    return { ok: r?.section === "Updates" && r.unread && v.failed === "1 failed" && /boom/.test(r.text), detail: JSON.stringify(r) + " · " + v.failed };
+  },
+  async Y12() {
+    const v = await view({ lanes: [stoppedLane("S1")] }, { show_failures: true });
+    const r = v.rows.find((x) => x.key.endsWith("/S1"));
+    return { ok: r?.section === "Updates" && r.unread && !v.failed && /halted/.test(r.text), detail: JSON.stringify(r) + " · failed count " + (v.failed || "none") };
+  },
+  async Y13() {
+    boot({ lanes: [failedLane("F2")] }, { show_failures: true });
+    await wait();
+    await click(".mail.thread", "Broken lane F2"); await back();
+    rerender(); await wait(); rerender(); await wait();
+    const r = rows().find((x) => x.key.endsWith("/F2"));
+    const sec = sectionOf(r?.key);
+    return { ok: !!r && !r.unread && sec === "Earlier", detail: "after open and two refreshes: unread " + r?.unread + ", under " + sec };
+  },
+  async Y14() {
+    const d = { lanes: [failedLane("F3", { phase: "waiting", ask: { askId: "q3", question: "Retry?" } }), stoppedLane("S3", { phase: "waiting", ask: { askId: "q4", question: "Resume?" } })] };
+    const base = await view(d, {}, true);
+    const on = await view(d, { show_failures: true });
+    const off = await view(d, {});
+    const needs = (v) => v.rows.filter((r) => r.section === "Needs you").map((r) => r.key).sort().join(",");
+    const ok = needs(on).includes("/F3") && needs(on).includes("/S3") && needs(on) === needs(base) && on.needs === base.needs && off.needs === base.needs;
+    return { ok, detail: "Needs you on " + needs(on) + " (" + on.needs + "), 2.0.1 " + needs(base) + " (" + base.needs + ")" };
+  },
+  async Y15() {
+    const card = (id, lane) => ({ id, title: "Card " + id, checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Which way?\nChoices: A | B\nLane: " + lane });
+    const d = { lanes: [failedLane("F4"), stoppedLane("S4")], cards: [card("K4", "F4"), card("K5", "S4")] };
+    const base = await view(d, {}, true);
+    const on = await view(d, { show_failures: true });
+    const needs = (v) => v.rows.filter((r) => r.section === "Needs you").map((r) => r.key).sort().join(",");
+    const ok = needs(on).includes("/K4") && needs(on).includes("/K5") && needs(on) === needs(base) && on.needs === base.needs;
+    return { ok, detail: "Needs you on " + needs(on) + " (" + on.needs + "), 2.0.1 " + needs(base) + " (" + base.needs + ")" };
+  },
+  async Y16() {
+    const y = syncRig({ latency: { lanes: (n) => (n === 4 ? 1500 : 20) } });
+    await wait(6000);
+    const starts = y.log.filter((r) => r.key === "lanes").map((r) => r.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    y.close();
+    const slow = gaps[3];
+    return { ok: gaps.length >= 8 && slow < 1600 && gaps.slice(4).every((g) => g <= 600), detail: "lanes gaps " + gaps.join(",") + " ms around one 1500 ms read" };
+  },
+  async Y17() {
+    const y = syncRig({ latency: { lanes: 120, board: 150, status: 150 } });
+    await wait(200);
+    y.emit("turn-done");
+    await wait(6000);
+    const spans = y.log.map((r) => ({ ...r, end: r.at + (r.key === "lanes" ? 120 : 150) }));
+    const lanes = spans.filter((r) => r.key === "lanes");
+    const clash = spans.filter((r) => r.key !== "lanes" && lanes.some((l) => r.at < l.end && r.at >= l.at)).length;
+    const others = spans.filter((r) => r.key !== "lanes").length;
+    y.close();
+    return { ok: clash === 0 && others >= 4 && lanes.length >= 8, detail: clash + " board or status reads started during a lanes read; " + others + " board/status reads, " + lanes.length + " lanes reads" };
+  },
+  async Y18() {
+    const y = syncRig({});
+    await wait(400);
+    const start = iconCalls;
+    await wait(3000);
+    const idle = iconCalls - start;
+    const reads = y.log.filter((r) => r.key === "lanes").length;
+    y.set([lane({ tabId: "Y18", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y18", question: "Go?" } })]);
+    await wait(700);
+    const moved = y.section("Y18") === "Needs you" && iconCalls > start + idle;
+    y.close();
+    return { ok: idle === 0 && reads >= 6 && moved, detail: idle + " icon calls (renders) in 3 s of unchanged reads over " + reads + " lanes reads; changed data rendered " + moved };
+  },
+  async Y19() {
+    const y = syncRig({ latency: { lanes: 100 } });
+    await wait(300);
+    y.log.length = 0;
+    const until = Date.now() + 5500;
+    while (Date.now() < until) { y.emit("task-update"); await wait(50); }
+    const by = (k) => y.log.filter((r) => r.key === k).length;
+    y.close();
+    return { ok: by("lanes") >= 20 && by("board") >= 2 && by("status") >= 1, detail: "during 5.5 s of events: lanes " + by("lanes") + ", board " + by("board") + ", status " + by("status") + " reads" };
+  },
+  async Y20() {
+    render(null, document.getElementById("app"));
+    let truth = { lanes: { lanes: [] }, board: { cards: [] }, status: { enabled: true } };
+    const seen = {};
+    const subs = new Set();
+    const host = { engine: { read: async (q) => { const k = q.split(".")[1]; const snap = structuredClone(truth[k]); await wait(100); return snap; } } };
+    const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
+    function Probe({ label }) {
+      const s = useSync(appHooks, { workspace: "/y20", host, on, events: RAW, visible: true, boardNotes: false });
+      seen[label] = s.lanes.data?.lanes?.length ?? -1;
+      return null;
+    }
+    const both = (b) => render(h("div", null, h(Probe, { label: "A" }), b && h(Probe, { label: "B" })), document.getElementById("app"));
+    both(false);
+    await wait(400);
+    truth = { ...truth, lanes: { lanes: [{ tabId: "Y20" }] } };
+    [...subs].forEach((s) => s.type === "ask-user" && s.cb({}));
+    await wait(50);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 300);
+    both(true);
+    await wait(400);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    await wait(600);
+    render(null, document.getElementById("app"));
+    return { ok: seen.A === 1 && seen.B === 1, detail: "lanes seen after the update: first mount " + seen.A + ", second mount " + seen.B };
+  },
+  async Y21() {
+    const y = syncRig({});
+    await wait(600);
+    const last = y.log.filter((r) => r.key === "lanes").at(-1).at;
+    await wait(Math.max(0, last + 450 - Date.now()));
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 300);
+    const hidden = Date.now();
+    y.show(0, false);
+    await wait(1000);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    const after = y.log.filter((r) => r.at >= hidden).length;
+    y.close();
+    return { ok: after === 0, detail: after + " reads from the moment the panel was hidden, with effects delayed 300 ms" };
+  },
+  async Y22() {
+    const y = syncRig({ latency: { lanes: 50, board: 150, status: 150 } });
+    await wait(1000);
+    for (let i = 0; i < 12; i++) { y.emit(i % 2 ? "turn-done" : "task-update"); await wait(70 + (i % 3) * 40); }
+    await wait(1500);
+    const done = y.log.filter((r) => r.end);
+    const lanes = done.filter((r) => r.key === "lanes"), others = done.filter((r) => r.key !== "lanes");
+    const into = lanes.filter((l) => others.some((o) => l.at > o.at && l.at < o.end));
+    const short = into.filter((l) => l.at - Math.max(...others.filter((o) => l.at > o.at && l.at < o.end).map((o) => o.at)) < 190);
+    const intoOthers = others.filter((o) => lanes.some((l) => o.at > l.at && o.at < l.end) || others.some((p) => p !== o && o.at > p.at && o.at < p.end));
+    y.close();
+    return { ok: short.length === 0 && intoOthers.length === 0 && others.length >= 3, detail: into.length + " lanes reads started during a board or status read (" + short.length + " before waiting 200 ms); " + intoOthers.length + " board or status reads overlapped another read" };
+  },
+  async Y23() {
+    const y = syncRig({ mounts: 2 });
+    await wait(600);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 5500);
+    y.show(0, false);
+    await wait(5600);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    const mark = Date.now();
+    await wait(2000);
+    const after = y.log.filter((r) => r.at >= mark);
+    const by = [...new Set(after.map((r) => r.tab))].join(",");
+    y.close();
+    return { ok: after.filter((r) => r.key === "lanes").length >= 3 && by === "B", detail: after.length + " reads in 2 s after the hidden leader handed over, by " + (by || "nobody") };
+  },
+  async Y24() {
+    const y = syncRig({ latency: { lanes: 50, board: 3000 } });
+    const t0 = Date.now();
+    await wait(20);
+    y.emit("task-update");
+    await wait(600);
+    const lanes = y.log.filter((r) => r.key === "lanes").map((r) => r.at - t0);
+    const board = y.log.find((r) => r.key === "board")?.at - t0;
+    y.close();
+    const second = lanes[1];
+    return { ok: second !== undefined && second <= 20 + 200 + 30, detail: "board read started at " + board + " ms; queued lanes read (asked at 20 ms) started at " + second + " ms" };
+  },
 };
 (async () => {
   const out = {};
+  boot({}); await wait(300); render(null, document.getElementById("app"));
   for (const id of (P.get("s") || Object.keys(S).join(",")).split(",")) {
     try { out[id] = await S[id](); } catch (e) { out[id] = { ok: false, detail: "error: " + e.message }; }
     render(null, document.getElementById("app"));

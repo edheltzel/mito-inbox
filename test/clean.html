@@ -2,7 +2,7 @@
 <script type="importmap">{"imports":{"preact":"./vendor/preact.module.js","preact/hooks":"./vendor/hooks.module.js"}}</script>
 </head><body><div id="app"></div><pre id="result"></pre>
 <script type="module">
-import { h, render } from "preact";
+import { h, render, options } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import manifest from "../mito-home.json" with { type: "json" };
@@ -15,13 +15,15 @@ const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackgrou
 const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const now = Date.now();
 const defaults = Object.fromEntries(Object.entries(manifest.vars || {}).map(([k, v]) => [k, v.default]));
-const Home = mod({ h, hooks, icon, tokens: T });
+const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
+options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+const Home = mod({ h, hooks: appHooks, icon, tokens: T });
 let data, state, rerender;
 const calls = [];
 function App() {
   const [, tick] = hooks.useState(0);
   rerender = () => tick((n) => n + 1);
-  const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
+  const engine = { read: async (q) => data[q.split(".")[1]] };
   const setState = async ({ set }) => { state = { ...state, ...set }; tick((n) => n + 1); return true; };
   return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { calls.push({ name, ...args }); return true; }, cell: { state, vars: defaults, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
 }

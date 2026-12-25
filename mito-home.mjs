@@ -231,7 +231,7 @@ function message(l, card, project, title, kind, time) {
     why: brief?.recommend?.why
   };
 }
-function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_AGENT) {
+function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_AGENT, { showFailures = false } = {}) {
   const groups = /* @__PURE__ */ new Map();
   const executions = new Map([...closed, ...lanes].map((l) => [l.tabId, l]));
   function identify(row) {
@@ -282,6 +282,12 @@ function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_A
     const kind = l.ask && card?.column !== "done" ? 0 : cardQuestion ? l.phase === "running" || human ? 0 : 1 : l.phase === "running" ? 2 : l.group === "done" ? 3 : -1;
     const time = l.lastActivityAt || 0;
     const row = message(l, card, p.title, title || p.title, kind, time);
+    if (showFailures && kind === -1 && !l.archived && (error || l.outcome?.kind === "stopped")) {
+      row.fyi = true;
+      row.changed = l.outcome?.at || time;
+      row.context = line || plain(l.lastError) || (error ? "The lane failed." : "The lane stopped.");
+      if (error) errors++;
+    }
     p.time = Math.max(p.time, time);
     if (!l.archived) p.rows.push(row);
     const key = p.key + "/" + (title || l.tabId || time);
@@ -501,6 +507,16 @@ function settingsImpl(ctx) {
         onChange: (e) => setState({ set: { hide_quiet: e.target.checked } })
       }),
       "Hide quiet lanes"
+    ),
+    h(
+      "label",
+      null,
+      h("input", {
+        type: "checkbox",
+        checked: !!cell.state.show_failures,
+        onChange: (e) => setState({ set: { show_failures: e.target.checked } })
+      }),
+      "Show failed and stopped lanes under Updates"
     ),
     h(
       "fieldset",
@@ -2690,6 +2706,208 @@ function statsImpl(ctx) {
   }).sort((a, b) => b.time - a.time);
 }
 
+// src/sync.mjs
+var QUERIES = { lanes: "bot.lanes", board: "bot.board", status: "bot.status" };
+var KEYS = Object.keys(QUERIES);
+var EVENTS = {
+  "ask-user": ["lanes"],
+  "ask-resolved": ["lanes", "board"],
+  "turn-start": ["lanes"],
+  "turn-done": ["lanes", "board"],
+  "task-update": ["lanes"]
+};
+var EVERY = { lanes: 500, board: 5e3, notes: 2e3, status: 5e3 };
+var BACKOFF = 4;
+var WAIT_BEHIND = 200;
+var coordinators = /* @__PURE__ */ new Map();
+var mountIds = 0;
+function coordinator(workspace) {
+  const mounts = /* @__PURE__ */ new Map();
+  const reads = Object.fromEntries(
+    KEYS.map((key) => [
+      key,
+      {
+        data: void 0,
+        text: void 0,
+        error: null,
+        at: 0,
+        started: 0,
+        took: [],
+        running: false
+      }
+    ])
+  );
+  const timers = {};
+  const queue = /* @__PURE__ */ new Map();
+  let wake = 0;
+  let version = 0;
+  let leader = null;
+  let unsubscribe = [];
+  const notify = () => {
+    version++;
+    mounts.forEach((m) => m.changed());
+  };
+  const shown = (m) => !!m && m.visible && m.current().visible;
+  const every = (key) => key === "board" ? [...mounts.values()].some((m) => m.visible && m.boardNotes) ? EVERY.notes : EVERY.board : EVERY[key];
+  function stop(key) {
+    clearTimeout(timers[key]);
+    timers[key] = void 0;
+  }
+  function halt() {
+    KEYS.forEach(stop);
+    queue.clear();
+    clearTimeout(wake);
+  }
+  function schedule(key) {
+    stop(key);
+    if (!leader) return;
+    const r = reads[key];
+    const took = r.took.length ? Math.min(...r.took) : 0;
+    const wait = Math.max(every(key), BACKOFF * took);
+    timers[key] = setTimeout(
+      () => request(key),
+      Math.max(0, r.started + wait - Date.now())
+    );
+  }
+  function request(key) {
+    if (!leader) return;
+    if (!queue.has(key)) queue.set(key, Date.now());
+    pump();
+  }
+  function pump() {
+    clearTimeout(wake);
+    if (!shown(leader)) return;
+    const busy = KEYS.filter((key) => reads[key].running);
+    const waiting = [...queue].filter(([key]) => !reads[key].running);
+    if (!waiting.length) return;
+    if (!busy.length) {
+      run(waiting.sort((a, b) => a[1] - b[1])[0][0]);
+      return pump();
+    }
+    if (busy.includes("lanes") || !queue.has("lanes") || reads.lanes.running) return;
+    const left = queue.get("lanes") + WAIT_BEHIND - Date.now();
+    if (left <= 0) return run("lanes");
+    wake = setTimeout(pump, left);
+  }
+  async function run(key) {
+    const r = reads[key];
+    const from = leader;
+    queue.delete(key);
+    stop(key);
+    r.running = true;
+    r.started = Date.now();
+    const before = r.error;
+    let changed = false;
+    try {
+      const data = await from.host.engine.read(QUERIES[key], {});
+      const text = JSON.stringify(data);
+      changed = text !== r.text;
+      if (changed) {
+        r.data = data;
+        r.text = text;
+      }
+      r.error = null;
+      r.at = Date.now();
+    } catch (e) {
+      r.error = e instanceof Error ? e : new Error(String(e));
+    }
+    r.took = [...r.took, Date.now() - r.started].slice(-5);
+    r.running = false;
+    if (changed || r.error !== before) notify();
+    if (r.error && leader && leader !== from) request(key);
+    else schedule(key);
+    pump();
+  }
+  const readAll = () => KEYS.forEach(request);
+  function elect() {
+    const keep = leader && leader.visible && mounts.has(leader.id);
+    const next = keep ? leader : [...mounts.values()].find((m) => m.visible) || null;
+    if (next === leader) return;
+    unsubscribe.forEach((off) => off());
+    unsubscribe = [];
+    leader = next;
+    if (!leader) return halt();
+    const { on, events } = leader;
+    unsubscribe = Object.entries(EVENTS).filter(([type]) => events?.includes(type)).map(
+      ([type, keys]) => on(type, () => keys.forEach(request), { scope: "workspace" })
+    );
+    pump();
+  }
+  function join(props, changed, current, seen) {
+    const mount = { id: ++mountIds, ...props, changed, current };
+    mounts.set(mount.id, mount);
+    elect();
+    if (seen !== version) changed();
+    if (mount.visible) readAll();
+    return {
+      update(next) {
+        const appeared = next.visible && !mount.visible;
+        Object.assign(mount, next);
+        elect();
+        if (appeared) readAll();
+      },
+      leave() {
+        mounts.delete(mount.id);
+        elect();
+        if (!mounts.size) {
+          halt();
+          coordinators.delete(workspace);
+        }
+      }
+    };
+  }
+  function snapshot() {
+    const ats = KEYS.map((key) => reads[key].at);
+    return {
+      lanes: reads.lanes,
+      board: reads.board,
+      status: reads.status,
+      version,
+      updated: ats.every(Boolean) ? Math.min(...ats) : 0
+    };
+  }
+  return { join, readAll, snapshot };
+}
+function coordinatorFor(workspace) {
+  if (!coordinators.has(workspace)) coordinators.set(workspace, coordinator(workspace));
+  return coordinators.get(workspace);
+}
+function useSync(hooks, { workspace, host, on, events, visible, boardNotes }) {
+  const [, tick] = hooks.useState(0);
+  const mount = hooks.useRef(null);
+  const live = { host, on, events, visible: !!visible, boardNotes: !!boardNotes };
+  const latest = hooks.useRef(live);
+  latest.current = live;
+  const sync = coordinatorFor(workspace);
+  const { lanes, board, status, version, updated } = sync.snapshot();
+  const seen = hooks.useRef(version);
+  seen.current = version;
+  hooks.useEffect(() => {
+    const handle = coordinatorFor(workspace).join(
+      live,
+      () => tick((n) => n + 1),
+      () => latest.current,
+      seen.current
+    );
+    mount.current = handle;
+    return () => {
+      mount.current = null;
+      handle.leave();
+    };
+  }, [workspace]);
+  hooks.useEffect(() => {
+    mount.current?.update(live);
+  }, [workspace, live.visible, live.boardNotes, host, on, events]);
+  const view = (r) => ({ data: r.data, error: r.error, isFetching: r.running });
+  return {
+    lanes: view(lanes),
+    board: view(board),
+    status: view(status),
+    updated,
+    refresh: sync.readAll
+  };
+}
+
 // src/ui/threads.mjs
 function threadsImpl(ctx) {
   const {
@@ -2927,9 +3145,15 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       panel.current?.querySelector(".reader>header button")?.focus();
   }, [selected?.receipt]);
   const context = host.useContext();
-  const lanes = host.engine.useQuery("bot.lanes", {});
-  const board = host.engine.useQuery("bot.board", {});
-  const status = host.engine.useQuery("bot.status", {});
+  const sync = useSync(hooks, {
+    workspace: context?.workspace ?? "",
+    host,
+    on,
+    events,
+    visible: win.visible,
+    boardNotes: cfg.boardNotes
+  });
+  const { lanes, board, status } = sync;
   const lead = status.data?.tabId;
   const tab = lead && cell.rows?.tabs?.find((t) => t.text === lead)?.fields;
   const lane = lead && lanes.data?.lanes?.find((l) => l.tabId === lead);
@@ -2958,6 +3182,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
   }, [working, lead, on]);
   const refresh = hooks.useRef();
   const lastUpdate = hooks.useRef(Date.now());
+  if (sync.updated) lastUpdate.current = sync.updated;
   const [now, setNow] = hooks.useState(Date.now());
   hooks.useEffect(() => {
     if (!win.visible) return;
@@ -3013,35 +3238,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     const timer = setTimeout(() => tell(null), 1e4);
     return () => clearTimeout(timer);
   }, [note]);
-  refresh.current = () => {
-    const reads = [lanes, board, status];
-    if (reads.some((q) => q.isFetching)) return;
-    Promise.all(reads.map((q) => q.refetch())).then((data) => {
-      if (data.every(Boolean)) lastUpdate.current = Date.now();
-    }).catch(() => {
-    });
-  };
-  hooks.useEffect(() => {
-    if (!win.visible) return;
-    const update = () => refresh.current();
-    const subscriptions = [
-      "lane.changed",
-      "needs.you",
-      "turn.done",
-      "turn-done",
-      "ask-user",
-      "ask-update",
-      "ask-resolved",
-      "task-update",
-      "turn-start",
-      "resource-changed"
-    ].filter((type) => events.includes(type)).map((type) => on(type, update, { scope: "workspace" }));
-    const timer = setInterval(update, 5e3);
-    return () => {
-      clearInterval(timer);
-      subscriptions.forEach((off) => off());
-    };
-  }, [win.visible]);
+  refresh.current = sync.refresh;
   const boardCards = Array.isArray(board.data?.cards) ? board.data.cards : null;
   hooks.useEffect(() => {
     const migration = migrateState(cell.state);
@@ -3105,7 +3302,9 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       )
     );
   const cards = !boardCards ? [] : cfg.boardNotes ? boardCards : boardCards.map((c) => c.note ? { ...c, note: "" } : c);
-  const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent);
+  const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent, {
+    showFailures: !!cell.state.show_failures
+  });
   const repoLabel = /* @__PURE__ */ new Map();
   const allRows = [...buckets.flat(), ...projects.flatMap((p) => p.rows)];
   for (const r of allRows)
@@ -3197,7 +3396,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     kind: 3
   }));
   const stamp = (r) => r.key + "@" + (r.changed || r.time || 0);
-  const unseen = (r) => !r.receipt && !read.includes(stamp(r)) && (r.kind === 0 || r.kind === 1 || r.notice || r.key.startsWith("done:"));
+  const unseen = (r) => !r.receipt && !read.includes(stamp(r)) && (r.kind === 0 || r.kind === 1 || r.notice || r.fyi || r.key.startsWith("done:"));
   const available = [
     ...allNeeds,
     ...buckets[2],

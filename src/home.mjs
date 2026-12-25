@@ -45,6 +45,7 @@ import {
   unarchiveImpl,
 } from "./actions.mjs";
 import { allConvosImpl, statsImpl } from "./threads.mjs";
+import { useSync } from "./sync.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
 
 export default ({ h, hooks, icon, tokens }) =>
@@ -165,9 +166,15 @@ export default ({ h, hooks, icon, tokens }) =>
         panel.current?.querySelector(".reader>header button")?.focus();
     }, [selected?.receipt]);
     const context = host.useContext();
-    const lanes = host.engine.useQuery("bot.lanes", {});
-    const board = host.engine.useQuery("bot.board", {});
-    const status = host.engine.useQuery("bot.status", {});
+    const sync = useSync(hooks, {
+      workspace: context?.workspace ?? "",
+      host,
+      on,
+      events,
+      visible: win.visible,
+      boardNotes: cfg.boardNotes,
+    });
+    const { lanes, board, status } = sync;
     const lead = status.data?.tabId;
     const tab = lead && cell.rows?.tabs?.find((t) => t.text === lead)?.fields;
     const lane = lead && lanes.data?.lanes?.find((l) => l.tabId === lead);
@@ -202,6 +209,7 @@ export default ({ h, hooks, icon, tokens }) =>
     }, [working, lead, on]);
     const refresh = hooks.useRef();
     const lastUpdate = hooks.useRef(Date.now());
+    if (sync.updated) lastUpdate.current = sync.updated;
     const [now, setNow] = hooks.useState(Date.now());
     hooks.useEffect(() => {
       if (!win.visible) return;
@@ -258,38 +266,7 @@ export default ({ h, hooks, icon, tokens }) =>
       return () => clearTimeout(timer);
     }, [note]);
 
-    refresh.current = () => {
-      const reads = [lanes, board, status];
-      if (reads.some((q) => q.isFetching)) return;
-      Promise.all(reads.map((q) => q.refetch()))
-        .then((data) => {
-          if (data.every(Boolean)) lastUpdate.current = Date.now();
-        })
-        .catch(() => {});
-    };
-    hooks.useEffect(() => {
-      if (!win.visible) return;
-      const update = () => refresh.current();
-      const subscriptions = [
-        "lane.changed",
-        "needs.you",
-        "turn.done",
-        "turn-done",
-        "ask-user",
-        "ask-update",
-        "ask-resolved",
-        "task-update",
-        "turn-start",
-        "resource-changed",
-      ]
-        .filter((type) => events.includes(type))
-        .map((type) => on(type, update, { scope: "workspace" }));
-      const timer = setInterval(update, 5000);
-      return () => {
-        clearInterval(timer);
-        subscriptions.forEach((off) => off());
-      };
-    }, [win.visible]);
+    refresh.current = sync.refresh;
 
     const boardCards = Array.isArray(board.data?.cards) ? board.data.cards : null;
     hooks.useEffect(() => {
@@ -367,7 +344,9 @@ export default ({ h, hooks, icon, tokens }) =>
       : cfg.boardNotes
         ? boardCards
         : boardCards.map((c) => (c.note ? { ...c, note: "" } : c));
-    const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent);
+    const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent, {
+      showFailures: !!cell.state.show_failures,
+    });
     const repoLabel = new Map();
     const allRows = [...buckets.flat(), ...projects.flatMap((p) => p.rows)];
     for (const r of allRows)
@@ -486,7 +465,7 @@ export default ({ h, hooks, icon, tokens }) =>
     const unseen = (r) =>
       !r.receipt &&
       !read.includes(stamp(r)) &&
-      (r.kind === 0 || r.kind === 1 || r.notice || r.key.startsWith("done:"));
+      (r.kind === 0 || r.kind === 1 || r.notice || r.fyi || r.key.startsWith("done:"));
     const available = [
       ...allNeeds,
       ...buckets[2],
