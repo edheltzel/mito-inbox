@@ -231,7 +231,7 @@ function message(l, card, project, title, kind, time) {
     why: brief?.recommend?.why
   };
 }
-function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_AGENT) {
+function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_AGENT, { showFailures = false } = {}) {
   const groups = /* @__PURE__ */ new Map();
   const executions = new Map([...closed, ...lanes].map((l) => [l.tabId, l]));
   function identify(row) {
@@ -282,6 +282,12 @@ function collect({ lanes, projects = [], closed = [] }, cards, agent = DEFAULT_A
     const kind = l.ask && card?.column !== "done" ? 0 : cardQuestion ? l.phase === "running" || human ? 0 : 1 : l.phase === "running" ? 2 : l.group === "done" ? 3 : -1;
     const time = l.lastActivityAt || 0;
     const row = message(l, card, p.title, title || p.title, kind, time);
+    if (showFailures && kind === -1 && !l.archived && (error || l.outcome?.kind === "stopped")) {
+      row.fyi = true;
+      row.changed = l.outcome?.at || time;
+      row.context = line || plain(l.lastError) || (error ? "The lane failed." : "The lane stopped.");
+      if (error) errors++;
+    }
     p.time = Math.max(p.time, time);
     if (!l.archived) p.rows.push(row);
     const key = p.key + "/" + (title || l.tabId || time);
@@ -501,6 +507,16 @@ function settingsImpl(ctx) {
         onChange: (e) => setState({ set: { hide_quiet: e.target.checked } })
       }),
       "Hide quiet lanes"
+    ),
+    h(
+      "label",
+      null,
+      h("input", {
+        type: "checkbox",
+        checked: !!cell.state.show_failures,
+        onChange: (e) => setState({ set: { show_failures: e.target.checked } })
+      }),
+      "Show failed and stopped lanes under Updates"
     ),
     h(
       "fieldset",
@@ -3231,7 +3247,9 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       )
     );
   const cards = !boardCards ? [] : cfg.boardNotes ? boardCards : boardCards.map((c) => c.note ? { ...c, note: "" } : c);
-  const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent);
+  const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent, {
+    showFailures: !!cell.state.show_failures
+  });
   const repoLabel = /* @__PURE__ */ new Map();
   const allRows = [...buckets.flat(), ...projects.flatMap((p) => p.rows)];
   for (const r of allRows)
@@ -3323,7 +3341,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     kind: 3
   }));
   const stamp = (r) => r.key + "@" + (r.changed || r.time || 0);
-  const unseen = (r) => !r.receipt && !read.includes(stamp(r)) && (r.kind === 0 || r.kind === 1 || r.notice || r.key.startsWith("done:"));
+  const unseen = (r) => !r.receipt && !read.includes(stamp(r)) && (r.kind === 0 || r.kind === 1 || r.notice || r.fyi || r.key.startsWith("done:"));
   const available = [
     ...allNeeds,
     ...buckets[2],

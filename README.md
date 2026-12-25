@@ -85,6 +85,7 @@ Native asks with their choices and brief, running lanes with their current step,
 - **Reading and replying.** The question and its choices come first. Context and the sender details follow, and the reply box stays at the bottom. Picking a choice writes it into the box, and the box is exactly what is sent. Mark unread with U.
 - **Archive and skip.** Archive hides a thread from every Inbox count without deleting it (button, row action or E). A new message brings it back unread. Skip hides a question from Needs you until it changes and offers Undo.
 - **Bulk edit.** x toggles a row, Shift+click selects a range, Esc clears. The bar offers Archive, Mark read, Mark unread, Skip and Move to Inbox, with one Undo toast per action.
+- **Failed and stopped lanes.** They sit in Earlier by default. Settings > Show failed and stopped lanes under Updates makes each one an unread update with its reason, and counts failures in the "failed" total. A lane that still asks you something stays under Needs you.
 - **Action buttons.** Settings > Action buttons: Text only, Icons and text, or Icons only. Narrow panels always use icons with tooltips.
 - **Shortcuts.** / search, ? help, J/K and Enter to open, Esc to return, R reply, number keys to choose, Command+Enter to send. They are scoped to the panel.
 

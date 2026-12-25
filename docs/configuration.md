@@ -24,4 +24,4 @@ Mito mode is the name for turning on all three board features (`BOARD_NOTES`, `R
 
 ## Settings inside the inbox
 
-Settings (in the side menu) holds layout (Focus or Split), top bar (quick filters or needs-you strip), Action buttons (Text only, Icons and text, Icons only), relative times and hiding quiet lanes. These are saved in the panel's state, per project. Settings also shows what a reply sends to your agent.
+Settings (in the side menu) holds layout (Focus or Split), top bar (quick filters or needs-you strip), Action buttons (Text only, Icons and text, Icons only), relative times, hiding quiet lanes, and showing failed and stopped lanes under Updates (off by default). These are saved in the panel's state, per project. Settings also shows what a reply sends to your agent.

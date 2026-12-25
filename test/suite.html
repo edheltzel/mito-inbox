@@ -5,6 +5,7 @@
 import { h, render } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
+import baseMod from "./out/base-2.0.1.mjs";
 import { v14, v15, v16 } from "./fixtures/states.mjs";
 import manifest from "../mito-home.json" with { type: "json" };
 const findCss = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = findCss(v); if (r) return r; } } return ""; };
@@ -46,6 +47,33 @@ const byText = (sel, text) => [...document.querySelectorAll(sel)].find((n) => n.
 const click = async (sel, text) => { const n = text ? byText(sel, text) : document.querySelector(sel); if (!n) throw new Error("missing " + sel + " " + (text || "")); n.click(); await wait(); };
 const back = async () => { await click(".reader header button", "Back"); };
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
+const failedLane = (id, o = {}) => lane({ tabId: id, label: "Broken lane " + id, checkout: "/r/App", phase: "failed", group: "failed", lastError: "boom", lastActivityAt: now - 3 * m, outcome: { kind: "failed", at: now - 3 * m, line: "boom" }, ...o });
+const stoppedLane = (id, o = {}) => lane({ tabId: id, label: "Halted lane " + id, checkout: "/r/App", phase: "idle", group: "idle", lastActivityAt: now - 4 * m, outcome: { kind: "stopped", at: now - 4 * m, line: "halted by user" }, ...o });
+const fyiData = () => ({
+  lanes: [failedLane("A1"), stoppedLane("A2"), lane({ tabId: "A3", label: "Done lane", checkout: "/r/App", group: "done", outcome: { kind: "done", at: now - 2 * m, line: "shipped" } }), lane({ tabId: "A4", label: "Asking lane", checkout: "/r/App", phase: "waiting", ask: { askId: "a4", question: "Go?" } }), failedLane("A5", { phase: "waiting", ask: { askId: "a5", question: "Retry?" } }), stoppedLane("A6", { phase: "waiting", ask: { askId: "a6", question: "Resume?" } })],
+  cards: [{ id: "K9", title: "Card K9", checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Which?\nChoices: A | B\nLane: A7" }],
+  closed: [lane({ tabId: "A8", label: "Closed lane", checkout: "/r/App", outcome: { kind: "done", at: now - m, line: "closed ok" } })],
+});
+const sectionOf = (key) => { const n = [...document.querySelectorAll(".mail.thread")].find((b) => b.dataset.key === key); return n ? n.closest("section")?.querySelector(".heading")?.textContent.replace(/\d+$/, "").trim() || null : null; };
+async function view(d, s = {}, old = false) {
+  render(null, document.getElementById("app"));
+  if (old) {
+    const Old = baseMod({ h, hooks, icon, tokens: T });
+    const dd = { lanes: { lanes: d.lanes || [], projects: [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true } };
+    const q = { useQuery: (name) => ({ data: dd[name.split(".")[1]], refetch: async () => dd[name.split(".")[1]], isFetching: false }) };
+    render(h(Old, { host: { engine: q, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async () => true, cell: { state: { ...base, ...s }, vars: { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }), document.getElementById("app"));
+  } else boot(d, s);
+  await wait(150);
+  const out = {
+    rows: rows().map((r) => ({ key: r.key, section: sectionOf(r.key), unread: r.unread, text: r.text.slice(0, 80) })),
+    headings: [...document.querySelectorAll(".heading")].map((n) => n.textContent.trim()),
+    badges: [...document.querySelectorAll("nav .badge, .quick .count")].map((n) => n.textContent.trim()),
+    failed: (document.getElementById("app").textContent.match(/\d+ failed/) || [""])[0],
+    needs: rows().filter((r) => sectionOf(r.key) === "Needs you").length,
+  };
+  render(null, document.getElementById("app"));
+  return out;
+}
 function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
   render(null, document.getElementById("app"));
   const truth = { lanes: { lanes: [lane({ tabId: "Y0", label: "Running lane", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
@@ -1778,6 +1806,49 @@ const S = {
     const other = y.log.filter((r) => !["lanes", "board", "status"].includes(r.key)).length;
     y.close();
     return { ok: pulses === want && !helpers.length && other === 0, detail: "pulses " + pulses + "; helpers " + helpers.join(",") + "; add-on reads " + other };
+  },
+  async Y10() {
+    const base = await view(fyiData(), {}, true);
+    const now0 = await view(fyiData(), {}, false);
+    const same = JSON.stringify(base) === JSON.stringify(now0);
+    return { ok: same && base.rows.length >= 6, detail: same ? base.rows.length + " rows, sections and counts match 2.0.1" : "2.0.1 " + JSON.stringify(base).slice(0, 300) + " / now " + JSON.stringify(now0).slice(0, 300) };
+  },
+  async Y11() {
+    const v = await view({ lanes: [failedLane("F1")] }, { show_failures: true });
+    const r = v.rows.find((x) => x.key.endsWith("/F1"));
+    return { ok: r?.section === "Updates" && r.unread && v.failed === "1 failed" && /boom/.test(r.text), detail: JSON.stringify(r) + " · " + v.failed };
+  },
+  async Y12() {
+    const v = await view({ lanes: [stoppedLane("S1")] }, { show_failures: true });
+    const r = v.rows.find((x) => x.key.endsWith("/S1"));
+    return { ok: r?.section === "Updates" && r.unread && !v.failed && /halted/.test(r.text), detail: JSON.stringify(r) + " · failed count " + (v.failed || "none") };
+  },
+  async Y13() {
+    boot({ lanes: [failedLane("F2")] }, { show_failures: true });
+    await wait();
+    await click(".mail.thread", "Broken lane F2"); await back();
+    rerender(); await wait(); rerender(); await wait();
+    const r = rows().find((x) => x.key.endsWith("/F2"));
+    const sec = sectionOf(r?.key);
+    return { ok: !!r && !r.unread && sec === "Earlier", detail: "after open and two refreshes: unread " + r?.unread + ", under " + sec };
+  },
+  async Y14() {
+    const d = { lanes: [failedLane("F3", { phase: "waiting", ask: { askId: "q3", question: "Retry?" } }), stoppedLane("S3", { phase: "waiting", ask: { askId: "q4", question: "Resume?" } })] };
+    const base = await view(d, {}, true);
+    const on = await view(d, { show_failures: true });
+    const off = await view(d, {});
+    const needs = (v) => v.rows.filter((r) => r.section === "Needs you").map((r) => r.key).sort().join(",");
+    const ok = needs(on).includes("/F3") && needs(on).includes("/S3") && needs(on) === needs(base) && on.needs === base.needs && off.needs === base.needs;
+    return { ok, detail: "Needs you on " + needs(on) + " (" + on.needs + "), 2.0.1 " + needs(base) + " (" + base.needs + ")" };
+  },
+  async Y15() {
+    const card = (id, lane) => ({ id, title: "Card " + id, checkout: "/r/App", column: "blocked", updatedAt: now - m, note: "Question: Which way?\nChoices: A | B\nLane: " + lane });
+    const d = { lanes: [failedLane("F4"), stoppedLane("S4")], cards: [card("K4", "F4"), card("K5", "S4")] };
+    const base = await view(d, {}, true);
+    const on = await view(d, { show_failures: true });
+    const needs = (v) => v.rows.filter((r) => r.section === "Needs you").map((r) => r.key).sort().join(",");
+    const ok = needs(on).includes("/K4") && needs(on).includes("/K5") && needs(on) === needs(base) && on.needs === base.needs;
+    return { ok, detail: "Needs you on " + needs(on) + " (" + on.needs + "), 2.0.1 " + needs(base) + " (" + base.needs + ")" };
   },
 };
 (async () => {

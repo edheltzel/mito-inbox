@@ -104,6 +104,16 @@ export function settingsImpl(ctx) {
       "Hide quiet lanes",
     ),
     h(
+      "label",
+      null,
+      h("input", {
+        type: "checkbox",
+        checked: !!cell.state.show_failures,
+        onChange: (e) => setState({ set: { show_failures: e.target.checked } }),
+      }),
+      "Show failed and stopped lanes under Updates",
+    ),
+    h(
       "fieldset",
       null,
       h("legend", null, "What a reply sends"),

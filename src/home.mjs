@@ -344,7 +344,9 @@ export default ({ h, hooks, icon, tokens }) =>
       : cfg.boardNotes
         ? boardCards
         : boardCards.map((c) => (c.note ? { ...c, note: "" } : c));
-    const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent);
+    const { buckets, projects, errors, notices } = collect(lanes.data, cards, cfg.agent, {
+      showFailures: !!cell.state.show_failures,
+    });
     const repoLabel = new Map();
     const allRows = [...buckets.flat(), ...projects.flatMap((p) => p.rows)];
     for (const r of allRows)
@@ -463,7 +465,7 @@ export default ({ h, hooks, icon, tokens }) =>
     const unseen = (r) =>
       !r.receipt &&
       !read.includes(stamp(r)) &&
-      (r.kind === 0 || r.kind === 1 || r.notice || r.key.startsWith("done:"));
+      (r.kind === 0 || r.kind === 1 || r.notice || r.fyi || r.key.startsWith("done:"));
     const available = [
       ...allNeeds,
       ...buckets[2],

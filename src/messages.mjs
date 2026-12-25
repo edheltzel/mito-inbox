@@ -104,6 +104,7 @@ export function collect(
   { lanes, projects = [], closed = [] },
   cards,
   agent = DEFAULT_AGENT,
+  { showFailures = false } = {},
 ) {
   const groups = new Map();
   const executions = new Map([...closed, ...lanes].map((l) => [l.tabId, l]));
@@ -176,6 +177,18 @@ export function collect(
               : -1;
     const time = l.lastActivityAt || 0;
     const row = message(l, card, p.title, title || p.title, kind, time);
+    if (
+      showFailures &&
+      kind === -1 &&
+      !l.archived &&
+      (error || l.outcome?.kind === "stopped")
+    ) {
+      row.fyi = true;
+      row.changed = l.outcome?.at || time;
+      row.context =
+        line || plain(l.lastError) || (error ? "The lane failed." : "The lane stopped.");
+      if (error) errors++;
+    }
     p.time = Math.max(p.time, time);
     if (!l.archived) p.rows.push(row);
     const key = p.key + "/" + (title || l.tabId || time);
