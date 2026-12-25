@@ -134,16 +134,18 @@ function coordinator(workspace) {
   }
   function join(props, changed, current, seen) {
     const mount = { id: ++mountIds, ...props, changed, current };
+    const active = shown(leader);
     mounts.set(mount.id, mount);
     elect();
     if (seen !== version) changed();
-    if (mount.visible) readAll();
+    if (mount.visible && !active) readAll();
     return {
       update(next) {
         const appeared = next.visible && !mount.visible;
+        const active = leader !== mount && shown(leader);
         Object.assign(mount, next);
         elect();
-        if (appeared) readAll();
+        if (appeared && !active) readAll();
       },
       leave() {
         mounts.delete(mount.id);

@@ -100,6 +100,7 @@ export const VIEWS = [
   ["v=sheets", [1280, 800]],
   ["v=triage", [1280, 800]],
   ["v=past&q=release", [1280, 800]],
+  ["v=past&q=acme", [1280, 800]],
   ["v=todos", [1280, 800]],
   ["v=list&w=321", [345, 760]],
   ["v=menu&w=321", [345, 760]],

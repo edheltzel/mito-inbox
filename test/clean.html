@@ -65,8 +65,27 @@ const S = {
     const page = (manifest.extensions || []).find((e) => e.id === "inbox-page");
     const side = manifest.surface.blocks[0];
     const reflex = (manifest.reflexes || []).find((r) => r.open === "extension:inbox-page");
-    const ok = page?.target === "workspace.tab" && page.blocks[0].module === side.module && page.blocks[0].css === side.css && reflex?.keys === "mod+shift+i" && manifest.surface.place === "side" && (manifest.extensions || []).some((e) => e.id === "home" && e.target === "titlebar.after");
-    return { ok, detail: JSON.stringify({ target: page?.target, sameModule: page?.blocks[0].module === side.module, sameCss: page?.blocks[0].css === side.css, keys: reflex?.keys, place: manifest.surface.place }) };
+    const ok = page?.target === "workspace.tab" && page.blocks[0].module === side.module && page.blocks[0].css === side.css + "\n[data-mito-home]{--mito-place:page}" && reflex?.keys === "mod+shift+i" && manifest.surface.place === "side" && (manifest.extensions || []).some((e) => e.id === "home" && e.target === "titlebar.after");
+    return { ok, detail: JSON.stringify({ target: page?.target, sameModule: page?.blocks[0].module === side.module, sameCss: page?.blocks[0].css === side.css + "\n[data-mito-home]{--mito-place:page}", keys: reflex?.keys, place: manifest.surface.place }) };
+  },
+  async X07() {
+    const home = (manifest.extensions || []).find((e) => e.id === "home");
+    const make = new Function("return " + home.blocks[0].module.replace(/^export default /, ""))();
+    const Button = make({ h: (tag, props) => ({ tag, props }), icon: () => null });
+    const page = document.createElement("div"), panel = document.createElement("div");
+    page.setAttribute("data-mito-home", ""); panel.setAttribute("data-mito-home", "");
+    page.style.setProperty("--mito-place", "page");
+    document.body.append(page, panel);
+    const out = {};
+    for (const [name, pageOn, panelOn] of [["panel only", false, true], ["page only", true, false], ["both", true, true], ["neither", false, false]]) {
+      page.style.display = pageOn ? "block" : "none"; panel.style.display = panelOn ? "block" : "none";
+      const calls = [];
+      Button({ intent: (n) => calls.push("intent:" + n), popup: (n) => calls.push("popup:" + n) }).props.onClick();
+      out[name] = calls.join();
+    }
+    page.remove(); panel.remove();
+    const ok = out["panel only"] === "intent:hide" && out["page only"] === "popup:surface" && out.both === "intent:hide" && out.neither === "popup:surface";
+    return { ok, detail: JSON.stringify(out) };
   },
   async X05() {
     return { ok: errors.length === 0, detail: JSON.stringify(errors.slice(0, 3)) };

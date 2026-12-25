@@ -1,3 +1,5 @@
+import { name, root } from "./util.mjs";
+
 export function pastMatches({
   query,
   archived,
@@ -21,7 +23,13 @@ export function pastMatches({
     ),
     sent: outbox.filter((a) => has(a.answer, a.label, a.project, a.question)),
     closed: closed.filter((l) =>
-      has(l.label, l.outcome?.line, l.checkout?.split("/").pop()),
+      has(
+        l.label,
+        l.outcome?.line,
+        name(l.checkout),
+        labelOf(root(l.checkout)),
+        l.checkout?.split("/").pop(),
+      ),
     ),
     sessions: sessions.filter((s) => has(s.text, s.fields?.title)),
     projects: places.filter((p) => has(p, labelOf(p))),

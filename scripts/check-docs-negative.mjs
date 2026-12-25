@@ -110,6 +110,12 @@ const cases = [
     change: (t) => t + "\n",
     expect: "ok",
   },
+  {
+    name: "drop the Show project control from its feature",
+    file: "docs/features.md",
+    change: (t) => t.replace(" `control:Show project`", ""),
+    expect: "does not name control:Show project",
+  },
 ];
 const tracked = execFileSync(
   "git",

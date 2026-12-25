@@ -16,7 +16,8 @@
     "docs:images": "node scripts/capture-docs.mjs",
     "docs:images:check": "node scripts/capture-docs.mjs --check",
     "bench": "node scripts/bench.mjs",
-    "check:negative": "node scripts/check-docs-negative.mjs"
+    "check:negative": "node scripts/check-docs-negative.mjs",
+    "bench:search": "node scripts/bench-search.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -13,8 +13,8 @@ const LATER = {
 export function switcherImpl(ctx) {
   const { h, icon, setState, view } = ctx();
   return h(
-    "nav",
-    { className: "switcher", "aria-label": "Views" },
+    "div",
+    { className: "switcher", role: "group", "aria-label": "Views" },
     VIEWS.map(([id, label, symbol]) =>
       h(
         "button",

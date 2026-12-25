@@ -96,6 +96,7 @@ export default ({ h, hooks, icon, tokens }) =>
       };
     }, [popup]);
     const [folder, browse] = hooks.useState(0);
+    const [pastOpen, setPastOpen] = hooks.useState({});
     const [attachment, preview] = hooks.useState(null);
     hooks.useEffect(() => {
       if (attachment) panel.current?.querySelector(".evidence header button")?.focus();
@@ -902,6 +903,7 @@ export default ({ h, hooks, icon, tokens }) =>
       (target || search.current || panel.current)?.focus();
     }
     function keys(e) {
+      if ((cell.state.view || "inbox") !== "inbox") return;
       return keysImpl(
         () => ({
           allConvos,
@@ -1712,6 +1714,8 @@ export default ({ h, hooks, icon, tokens }) =>
       pastImpl(() => ({
         button,
         cfg,
+        expand: (key) => setPastOpen({ ...pastOpen, [key]: true }),
+        expanded: pastOpen,
         clock,
         context,
         h,

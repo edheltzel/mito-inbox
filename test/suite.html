@@ -1765,17 +1765,19 @@ const S = {
   async Y06() {
     const count = async (mounts) => {
       const y = syncRig({ mounts });
-      await wait(200); y.log.length = 0; await wait(4000);
+      await wait(200);
+      const initial = y.log.length;
+      y.log.length = 0; await wait(4000);
       const timed = y.log.filter((r) => r.key === "lanes").length;
       const before = y.log.length;
       y.emit("turn-done"); await wait(50);
       const event = y.log.length - before;
       const tabs = new Set(y.log.map((r) => r.tab)).size;
       y.close();
-      return { timed, event, tabs };
+      return { initial, timed, event, tabs };
     };
     const a = await count(1), b = await count(2);
-    return { ok: Math.abs(a.timed - b.timed) <= 1 && a.event === b.event && b.tabs === 1, detail: "lanes reads in 4 s " + a.timed + " vs " + b.timed + "; reads per event " + a.event + " vs " + b.event + "; reading mounts " + b.tabs };
+    return { ok: a.initial === 3 && b.initial === 3 && Math.abs(a.timed - b.timed) <= 1 && a.event === b.event && b.tabs === 1, detail: "initial reads " + a.initial + " vs " + b.initial + "; lanes reads in 4 s " + a.timed + " vs " + b.timed + "; reads per event " + a.event + " vs " + b.event + "; reading mounts " + b.tabs };
   },
   async Y07() {
     const y = syncRig({ mounts: 2 });
@@ -2041,10 +2043,15 @@ const S = {
   },
   async V13() {
     const yesterday = now - 26 * 60 * m;
-    boot({ closed: [lane({ tabId: "VC", label: "Otter cleanup", checkout: "/r/App", group: "done", outcome: { kind: "done", at: yesterday, line: "cleaned" }, lastActivityAt: yesterday })] }, {}, { query: "otter" });
+    boot({ closed: [lane({ tabId: "VC", label: "Otter cleanup", checkout: "/r/App", group: "done", outcome: { kind: "done", at: yesterday, line: "cleaned" }, lastActivityAt: yesterday }), lane({ tabId: "VW", label: "Branch work", checkout: "/r/Finch/.worktrees/bluebranch", group: "done", outcome: { kind: "done", at: yesterday, line: "done" }, lastActivityAt: yesterday })] }, {}, { query: "otter" });
     await wait();
     const closed = document.querySelector('.past [aria-label="Closed lanes"]');
-    return { ok: !!closed && /Otter cleanup/.test(closed.textContent) && /App/.test(closed.textContent), detail: (closed?.textContent || "none").slice(0, 120) };
+    const first = !!closed && /Otter cleanup/.test(closed.textContent) && /App/.test(closed.textContent);
+    const search = document.querySelector(".searchBox input");
+    search.value = "finch"; search.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    const byProject = document.querySelector('.past [aria-label="Closed lanes"]');
+    const finch = !!byProject && /Branch work/.test(byProject.textContent) && /Finch/.test(byProject.textContent);
+    return { ok: first && finch, detail: JSON.stringify({ first, finch, text: (byProject?.textContent || "none").slice(0, 80) }) };
   },
   async V14() {
     boot({ sessions: [{ text: "Heron refactor session", fields: { id: "s1", updatedAt: String(now - 40 * m), tabId: "t1" } }] }, {}, { query: "heron" });
@@ -2066,12 +2073,99 @@ const S = {
     boot({ sessions }, { history, confirmed: history.map((x) => x.receipt) });
     await wait(200);
     const search = document.querySelector(".searchBox input");
-    const t0 = performance.now();
-    search.value = "things"; search.dispatchEvent(new Event("input", { bubbles: true }));
-    while (!document.querySelector(".past .pastGroup")) await new Promise((r) => setTimeout(r, 0));
-    const ms = performance.now() - t0;
-    const counts = [...document.querySelectorAll(".past .pastGroup")].map((g) => g.getAttribute("aria-label") + ":" + g.querySelector(".count")?.textContent);
-    return { ok: ms < 50, detail: Math.round(ms) + " ms to draw Past for 400 sessions and 200 replies · " + counts.join(", ") };
+    const run = async (q) => {
+      const t0 = performance.now();
+      search.value = q; search.dispatchEvent(new Event("input", { bubbles: true }));
+      while (!document.querySelector(".past .pastGroup")) await new Promise((r) => setTimeout(r, 0));
+      document.querySelector(".past").getBoundingClientRect(); document.body.offsetHeight;
+      const ms = performance.now() - t0;
+      const counts = Object.fromEntries([...document.querySelectorAll(".past .pastGroup")].map((g) => [g.getAttribute("aria-label"), Number(g.querySelector(".count")?.textContent)]));
+      search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); await wait(50);
+      return { ms: Math.round(ms * 10) / 10, counts };
+    };
+    const cold = await run("things");
+    const warm = [await run("things"), await run("things"), await run("things")];
+    const right = (r) => r.counts.Sent === 200 && r.counts["Recent sessions in App"] === 400;
+    return { ok: cold.ms < 50 && warm.every((r) => r.ms < 50) && right(cold) && warm.every(right), detail: "cold " + cold.ms + " ms, warm " + warm.map((r) => r.ms).join(", ") + " ms, with layout · " + JSON.stringify(cold.counts) };
+  },
+  async V04() {
+    boot({ lanes: [lane({ tabId: "V4", label: "Hidden send", checkout: "/r/App", phase: "waiting", ask: { askId: "v4", question: "Ship?", options: ["Yes", "No"] } })] });
+    await wait();
+    await click(".mail.thread", "Hidden send");
+    document.querySelector(".reader .question input[type=radio]")?.click(); await wait();
+    const before = { intents: (window.__intents || []).length, archived: (state.archived || []).length, history: (state.history || []).length };
+    await click(".switcher button", "Plans");
+    const plans = [...document.querySelectorAll(".switcher button")].find((b) => b.getAttribute("aria-label") === "Plans");
+    plans.focus();
+    for (const init of [{ key: "Enter", metaKey: true }, { key: "Enter", ctrlKey: true }, { key: "e" }, { key: "u" }, { key: "x" }, { key: "j" }]) {
+      plans.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })); await wait(30);
+    }
+    const after = { intents: (window.__intents || []).length, archived: (state.archived || []).length, history: (state.history || []).length };
+    return { ok: JSON.stringify(before) === JSON.stringify(after) && state.view === "plans", detail: JSON.stringify({ before, after }) };
+  },
+  async V05() {
+    render(null, document.getElementById("app"));
+    const style = document.createElement("style"); style.textContent = findCss(manifest); document.head.appendChild(style);
+    const Svg = mod({ h, hooks: appHooks, icon: () => h("svg", { width: 16, height: 16, viewBox: "0 0 24 24" }, h("circle", { cx: 12, cy: 12, r: 8 })), tokens: T });
+    vars = { BOARD_NOTES: "on" }; data = { lanes: { lanes: [lane({ tabId: "V5", label: "Wide", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true }, sessions: [] }; state = { ...base };
+    const out = {};
+    for (const width of [321, 345, 540, 1280]) {
+      render(null, document.getElementById("app"));
+      const app = document.getElementById("app"); app.style.width = width + "px";
+      render(h(Svg, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on, events: RAW, intent: async () => true, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }), app);
+      await wait(150);
+      const bs = [...document.querySelectorAll(".switcher button")];
+      const tops = new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+      const icons = bs.map((b) => Math.round(b.querySelector("svg")?.getBoundingClientRect().width || 0));
+      const labels = bs.map((b) => Math.round(b.querySelector("span")?.getBoundingClientRect().width || 0));
+      const sw = document.querySelector(".switcher");
+      out[width] = { rows: tops.size, icons, labels, height: Math.round(sw?.getBoundingClientRect().height || 0), overflow: sw ? sw.scrollWidth > sw.clientWidth + 1 : true };
+    }
+    style.remove(); document.getElementById("app").style.width = "";
+    render(null, document.getElementById("app"));
+    const ok = Object.entries(out).every(([w, r]) => r.rows === 1 && r.icons.every((x) => x > 0) && !r.overflow && r.height <= 48 && (Number(w) < 600 || r.labels.every((x) => x > 0)));
+    return { ok, detail: JSON.stringify(out) };
+  },
+  async V17() {
+    boot({ lanes: [lane({ tabId: "VK", label: "Gannet tidy", checkout: "/r/App", phase: "running" })] }, { history: [{ receipt: "rK", label: "Mito", key: "rK", project: "App", repo: "/r/App", question: "Q", answer: "Gannet answer", sent: now - m }], confirmed: ["rK"] });
+    await wait();
+    const row = [...document.querySelectorAll(".threadRow")].find((r) => r.textContent.includes("Gannet tidy"));
+    row?.querySelector(".rowAct")?.click(); await wait();
+    const search = document.querySelector(".searchBox input");
+    search.value = "gannet"; search.dispatchEvent(new Event("input", { bubbles: true })); await wait();
+    const options = [...document.querySelectorAll(".past [role=option]")];
+    const owned = options.length >= 2 && options.every((o) => !!o.closest("[role=listbox]")?.getAttribute("aria-label"));
+    options[0]?.focus();
+    options[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true })); await wait();
+    const moved = document.activeElement === options[1];
+    options[1]?.click(); await wait();
+    const opened = !!document.querySelector(".reader");
+    return { ok: owned && moved && opened, detail: JSON.stringify({ options: options.length, owned, moved, opened }) };
+  },
+  async Y25() {
+    const y = syncRig({ mounts: 2, closed: ["B"], latency: { lanes: 30, board: 30, status: 30 } });
+    await wait(150);
+    const initial = y.log.map((r) => r.key).sort().join(",");
+    const before = y.log.length;
+    y.add(1);
+    await wait(120);
+    const join = y.log.slice(before).length;
+    await wait(1100);
+    const steady = y.log.slice(before).filter((r) => r.key === "lanes").length;
+    y.close();
+    return { ok: initial === "board,lanes,status" && join === 0 && steady >= 2 && steady <= 3, detail: JSON.stringify({ initial, join, steadyLanes: steady }) };
+  },
+  async V18() {
+    const sessions = Array.from({ length: 30 }, (_, i) => ({ text: "Ibis session " + i, fields: { id: "i" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
+    boot({ sessions }, {}, { query: "ibis" });
+    await wait();
+    const group = () => [...document.querySelectorAll(".past .pastGroup")].find((g) => /Recent sessions/.test(g.getAttribute("aria-label")));
+    const before = group()?.querySelectorAll(".pastRow").length;
+    const more = group()?.querySelector(".pastMore");
+    const label = more?.textContent;
+    more?.click(); await wait();
+    const after = group()?.querySelectorAll(".pastRow").length;
+    return { ok: before === 20 && label === "Show all 30" && after === 30 && !group()?.querySelector(".pastMore"), detail: JSON.stringify({ before, label, after }) };
   },
 };
 (async () => {

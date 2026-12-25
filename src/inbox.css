@@ -715,13 +715,16 @@
 
 .home .switcher {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   gap: 4px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 4px;
 }
 .home .switcher button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   justify-content: center;
   font-size: 13px;
   min-height: var(--hit);

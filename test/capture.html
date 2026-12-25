@@ -63,11 +63,11 @@ function App() {
   const [, setTick] = hooks.useState(0);
   tick = () => setTick((n) => n + 1);
   const setState = async ({ set }) => { state = { ...state, ...set }; tick(); return true; };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [{ text: "lead", fields: { working: "true" } }], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/work/Acme Web" }), hot }, window: { visible: true, dark: !light }, on: () => () => {}, events: [], intent: async () => true, cell: { state, vars: mito ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : {}, rows: { tabs: [{ text: "lead", fields: { working: "true" } }], sessions: view === "past" ? Array.from({ length: 25 }, (_, i) => ({ text: "Release review " + i, fields: { id: "s" + i, updatedAt: String(now - i * m), tabId: "t" + i } })) : [] } }, setState, open: () => {} });
 }
 const DATA = /Acme Web|Billing API|Mobile App|Docs Site|Checkout redesign|Invoice export|Push certificate|Search index|Flaky login|Dependency audit|Release notes|Ship to|Wait for the load test|Approve|Request changes|#\d+|\bPR\b/;
-const nameOf = (e) => (e.getAttribute("aria-label") || e.getAttribute("title") || e.labels?.[0]?.querySelector("b")?.textContent || e.labels?.[0]?.textContent || e.getAttribute("placeholder") || e.textContent || "").replace(/\s+/g, " ").replace(/\d+/g, "").trim();
-const controlNames = () => [...new Set([...document.querySelectorAll(".home button,.home input,.home textarea,.home select,.home summary,.home [role=button],.home [role=tab],.home [role=menuitem]")].filter((e) => !e.closest(".mail") && e.getClientRects().length).map(nameOf).filter((n) => n && !DATA.test(n)))];
+const nameOf = (e) => (e.getAttribute("data-control") || e.getAttribute("aria-label") || e.getAttribute("title") || e.labels?.[0]?.querySelector("b")?.textContent || e.labels?.[0]?.textContent || e.getAttribute("placeholder") || e.textContent || "").replace(/\s+/g, " ").replace(/\d+/g, "").trim();
+const controlNames = () => [...new Set([...document.querySelectorAll(".home button,.home input,.home textarea,.home select,.home summary,.home [role=button],.home [role=tab],.home [role=menuitem]")].filter((e) => !e.closest(".mail") && e.getClientRects().length).map(nameOf).filter((n) => n && (!DATA.test(n) || n === "Show project")))];
 const click = async (sel, text) => { const n = [...document.querySelectorAll(sel)].find((x) => !text || x.textContent.includes(text)); n?.click(); await wait(); return !!n; };
 render(h(App), document.getElementById("app"));
 await wait(400);
