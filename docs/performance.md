@@ -8,7 +8,7 @@ How fast the Inbox shows a lane that asks, stops, fails or finishes, measured th
 
 | Case, 100 ms read | 2.0.1 median | 2.0.1 p95 | 2.0.1 worst | 2.1 median | 2.1 p95 | 2.1 worst |
 | --- | --- | --- | --- | --- | --- | --- |
-| Same project, any outcome | 100 ms | 100 ms | 5,020 ms | 100 ms | 115 ms | 145 ms |
+| Same project, any outcome | 100 ms | 100 ms | 5,020 ms | 100 ms | 135 ms | 185 ms |
 | Other project, ask | 2,540 ms | 4,770 ms | 5,020 ms | 300 ms | 520 ms | 550 ms |
 | Other project, completed, closed, stopped, failed | 2,535 to 2,540 ms | 4,770 to 4,775 ms | 4,980 to 5,020 ms | 300 ms | 520 ms | 550 ms |
 | Event inside a read | 5,030 ms | 5,030 ms | 5,030 ms | 130 ms | 130 ms | 130 ms |
@@ -45,7 +45,7 @@ Worst cases for 2.1: failed 1,540 ms, stopped 1,099 ms, completed 1,365 ms, sett
 
 - **Engine publish:** a lane change reaches the lane file a median of 239 ms after the engine's own event time for headless lanes, and 152 ms for desktop asks. The morph cannot shorten this.
 - **Timer:** other-project events never reach a view, so the Inbox reads lanes every 500 ms. Average wait 250 ms.
-- **Read:** `bot.lanes` took a median of 15 ms alone and 189 ms when it overlapped a board or status read, so 2.1 no longer overlaps them.
+- **Read:** `bot.lanes` took a median of 15 ms alone and 189 ms when it overlapped a board or status read. 2.1 runs one read at a time, in the order they were asked for, so a held board or status read gets its turn even while lane events keep arriving. The one exception: a lanes read waits at most 200 ms behind a board or status read, then starts anyway.
 - **Board notes:** a question Mito writes on a card waits for Mito's model turn first. That turn takes seconds (8.7 s and 41 s in the two turns checked for the plan); the Inbox's share after it is at most one 2 s board interval plus a read. With those two turns Mito's part is about 81% and 95% of the wait, and the morph cannot fix it. A lane's own ask skips that path.
 
 ### Reads and CPU

@@ -6,6 +6,7 @@ import { h, render, options } from "preact";
 import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import baseMod from "./out/base-2.0.1.mjs";
+import { useSync } from "../src/sync.mjs";
 import { v14, v15, v16 } from "./fixtures/states.mjs";
 import manifest from "../mito-home.json" with { type: "json" };
 const findCss = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = findCss(v); if (r) return r; } } return ""; };
@@ -78,13 +79,13 @@ async function view(d, s = {}, old = false) {
 }
 let iconCalls = 0;
 const RigHome = mod({ h, hooks: appHooks, icon: (n) => { iconCalls++; return icon(n); }, tokens: T });
-function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
+function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1, closed = [] } = {}) {
   render(null, document.getElementById("app"));
   const truth = { lanes: { lanes: [lane({ tabId: "Y0", label: "Running lane", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
   const log = [], ys = new Set();
-  const list = ["A", "B"].slice(0, mounts).map((tab) => ({ tab, visible, open: true }));
+  const list = ["A", "B"].slice(0, mounts).map((tab) => ({ tab, visible, open: !closed.includes(tab) }));
   let tickY = () => {};
-  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; log.push({ key, at: Date.now(), tab }); const snap = structuredClone(truth[key]); const n = log.filter((r) => r.key === key).length; await wait(typeof latency[key] === "function" ? latency[key](n) : latency[key] || 0); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
+  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; const entry = { key, at: Date.now(), tab }; log.push(entry); const snap = structuredClone(truth[key]); const n = log.filter((r) => r.key === key).length; await wait(typeof latency[key] === "function" ? latency[key](n) : latency[key] || 0); entry.end = Date.now(); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
   const hosts = Object.fromEntries(list.map((m) => [m.tab, hostFor(m.tab)]));
   const onFor = (tab) => (type, cb) => { const s = { type, cb, tab }; ys.add(s); return () => ys.delete(s); };
   const ons = Object.fromEntries(list.map((m) => [m.tab, onFor(m.tab)]));
@@ -100,6 +101,7 @@ function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
     emit: (type) => [...ys].filter((s) => s.type === type).forEach((s) => s.cb({ type, checkout: "/r/App" })),
     show: (i, v) => { list[i].visible = v; tickY(); },
     drop: (i) => { list[i].open = false; tickY(); },
+    add: (i) => { list[i].open = true; tickY(); },
     section: (tabId) => { const rig = document.querySelector("[data-rig]:last-child") || document; const n = [...rig.querySelectorAll(".mail.thread")].find((b) => b.dataset.key?.endsWith("/" + tabId) && b.getClientRects().length); return n ? n.closest("section")?.querySelector(".heading")?.textContent.replace(/\d+$/, "").trim() || null : null; },
     close: () => render(null, document.getElementById("app")),
   };
@@ -1729,7 +1731,7 @@ const S = {
     let at = 0;
     while (Date.now() - t0 < 1500) { if (y.section("Y3") === "Needs you") { at = Date.now() - t0; break; } await wait(5); }
     y.close();
-    return { ok: at > 0 && at < 200, detail: "row moved after " + at + " ms while the board read takes 3000 ms" };
+    return { ok: at > 0 && at < 300, detail: "row moved after " + at + " ms while the board read takes 3000 ms (lanes waits at most 200 ms behind it)" };
   },
   async Y04() {
     const y = syncRig({});
@@ -1887,6 +1889,69 @@ const S = {
     const moved = y.section("Y18") === "Needs you" && iconCalls > start + idle;
     y.close();
     return { ok: idle === 0 && reads >= 6 && moved, detail: idle + " icon calls (renders) in 3 s of unchanged reads over " + reads + " lanes reads; changed data rendered " + moved };
+  },
+  async Y19() {
+    const y = syncRig({ latency: { lanes: 100 } });
+    await wait(300);
+    y.log.length = 0;
+    const until = Date.now() + 5500;
+    while (Date.now() < until) { y.emit("task-update"); await wait(50); }
+    const by = (k) => y.log.filter((r) => r.key === k).length;
+    y.close();
+    return { ok: by("lanes") >= 20 && by("board") >= 2 && by("status") >= 1, detail: "during 5.5 s of events: lanes " + by("lanes") + ", board " + by("board") + ", status " + by("status") + " reads" };
+  },
+  async Y20() {
+    render(null, document.getElementById("app"));
+    let truth = { lanes: { lanes: [] }, board: { cards: [] }, status: { enabled: true } };
+    const seen = {};
+    const subs = new Set();
+    const host = { engine: { read: async (q) => { const k = q.split(".")[1]; const snap = structuredClone(truth[k]); await wait(100); return snap; } } };
+    const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
+    function Probe({ label }) {
+      const s = useSync(appHooks, { workspace: "/y20", host, on, events: RAW, visible: true, boardNotes: false });
+      seen[label] = s.lanes.data?.lanes?.length ?? -1;
+      return null;
+    }
+    const both = (b) => render(h("div", null, h(Probe, { label: "A" }), b && h(Probe, { label: "B" })), document.getElementById("app"));
+    both(false);
+    await wait(400);
+    truth = { ...truth, lanes: { lanes: [{ tabId: "Y20" }] } };
+    [...subs].forEach((s) => s.type === "ask-user" && s.cb({}));
+    await wait(50);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 300);
+    both(true);
+    await wait(400);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    await wait(600);
+    render(null, document.getElementById("app"));
+    return { ok: seen.A === 1 && seen.B === 1, detail: "lanes seen after the update: first mount " + seen.A + ", second mount " + seen.B };
+  },
+  async Y21() {
+    const y = syncRig({});
+    await wait(600);
+    const last = y.log.filter((r) => r.key === "lanes").at(-1).at;
+    await wait(Math.max(0, last + 450 - Date.now()));
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 300);
+    const hidden = Date.now();
+    y.show(0, false);
+    await wait(1000);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    const after = y.log.filter((r) => r.at >= hidden).length;
+    y.close();
+    return { ok: after === 0, detail: after + " reads from the moment the panel was hidden, with effects delayed 300 ms" };
+  },
+  async Y22() {
+    const y = syncRig({ latency: { lanes: 50, board: 150, status: 150 } });
+    await wait(1000);
+    for (let i = 0; i < 12; i++) { y.emit(i % 2 ? "turn-done" : "task-update"); await wait(70 + (i % 3) * 40); }
+    await wait(1500);
+    const done = y.log.filter((r) => r.end);
+    const lanes = done.filter((r) => r.key === "lanes"), others = done.filter((r) => r.key !== "lanes");
+    const into = lanes.filter((l) => others.some((o) => l.at > o.at && l.at < o.end));
+    const short = into.filter((l) => l.at - Math.max(...others.filter((o) => l.at > o.at && l.at < o.end).map((o) => o.at)) < 190);
+    const intoOthers = others.filter((o) => lanes.some((l) => o.at > l.at && o.at < l.end) || others.some((p) => p !== o && o.at > p.at && o.at < p.end));
+    y.close();
+    return { ok: short.length === 0 && intoOthers.length === 0 && others.length >= 3, detail: into.length + " lanes reads started during a board or status read (" + short.length + " before waiting 200 ms); " + intoOthers.length + " board or status reads overlapped another read" };
   },
 };
 (async () => {

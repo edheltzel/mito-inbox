@@ -9,6 +9,7 @@ const EVENTS = {
 };
 const EVERY = { lanes: 500, board: 5000, notes: 2000, status: 5000 };
 const BACKOFF = 4;
+const WAIT_BEHIND = 200;
 const coordinators = new Map();
 let mountIds = 0;
 
@@ -25,15 +26,20 @@ function coordinator(workspace) {
         started: 0,
         took: [],
         running: false,
-        again: false,
-        held: false,
       },
     ]),
   );
   const timers = {};
+  const queue = new Map();
+  let wake = 0;
+  let version = 0;
   let leader = null;
   let unsubscribe = [];
-  const notify = () => mounts.forEach((m) => m.changed());
+  const notify = () => {
+    version++;
+    mounts.forEach((m) => m.changed());
+  };
+  const shown = (m) => !!m && m.visible && m.current().visible;
   const every = (key) =>
     key === "board"
       ? [...mounts.values()].some((m) => m.visible && m.boardNotes)
@@ -44,30 +50,45 @@ function coordinator(workspace) {
     clearTimeout(timers[key]);
     timers[key] = undefined;
   }
+  function halt() {
+    KEYS.forEach(stop);
+    queue.clear();
+    clearTimeout(wake);
+  }
   function schedule(key) {
     stop(key);
     if (!leader) return;
     const r = reads[key];
     const took = r.took.length ? Math.min(...r.took) : 0;
     const wait = Math.max(every(key), BACKOFF * took);
-    timers[key] = setTimeout(() => read(key), Math.max(0, r.started + wait - Date.now()));
+    timers[key] = setTimeout(
+      () => request(key),
+      Math.max(0, r.started + wait - Date.now()),
+    );
   }
-  async function read(key) {
+  function request(key) {
+    if (!leader) return;
+    if (!queue.has(key)) queue.set(key, Date.now());
+    pump();
+  }
+  function pump() {
+    clearTimeout(wake);
+    if (!shown(leader)) return;
+    const busy = KEYS.filter((key) => reads[key].running);
+    const waiting = [...queue].filter(([key]) => !reads[key].running);
+    if (!waiting.length) return;
+    if (!busy.length) return run(waiting.sort((a, b) => a[1] - b[1])[0][0]);
+    if (busy.includes("lanes") || !queue.has("lanes") || reads.lanes.running) return;
+    const left = queue.get("lanes") + WAIT_BEHIND - Date.now();
+    if (left <= 0) return run("lanes");
+    wake = setTimeout(pump, left);
+  }
+  async function run(key) {
     const r = reads[key];
-    if (r.running) {
-      r.again = true;
-      return;
-    }
     const from = leader;
-    if (!from) return;
-    if (key !== "lanes" && reads.lanes.running) {
-      r.held = true;
-      return;
-    }
-    r.held = false;
+    queue.delete(key);
     stop(key);
     r.running = true;
-    r.again = false;
     r.started = Date.now();
     const before = r.error;
     let changed = false;
@@ -87,11 +108,11 @@ function coordinator(workspace) {
     r.took = [...r.took, Date.now() - r.started].slice(-5);
     r.running = false;
     if (changed || r.error !== before) notify();
-    if (r.again || (r.error && leader && leader !== from)) read(key);
+    if (r.error && leader && leader !== from) request(key);
     else schedule(key);
-    if (key === "lanes") KEYS.filter((k) => reads[k].held).forEach(read);
+    pump();
   }
-  const readAll = () => KEYS.forEach(read);
+  const readAll = () => KEYS.forEach(request);
   function elect() {
     const keep = leader && leader.visible && mounts.has(leader.id);
     const next = keep ? leader : [...mounts.values()].find((m) => m.visible) || null;
@@ -99,29 +120,32 @@ function coordinator(workspace) {
     unsubscribe.forEach((off) => off());
     unsubscribe = [];
     leader = next;
-    if (!leader) return KEYS.forEach(stop);
+    if (!leader) return halt();
     const { on, events } = leader;
     unsubscribe = Object.entries(EVENTS)
       .filter(([type]) => events?.includes(type))
-      .map(([type, keys]) => on(type, () => keys.forEach(read), { scope: "workspace" }));
+      .map(([type, keys]) =>
+        on(type, () => keys.forEach(request), { scope: "workspace" }),
+      );
   }
-  function join(props, changed) {
-    const mount = { id: ++mountIds, ...props, changed };
+  function join(props, changed, current, seen) {
+    const mount = { id: ++mountIds, ...props, changed, current };
     mounts.set(mount.id, mount);
     elect();
+    if (seen !== version) changed();
     if (mount.visible) readAll();
     return {
       update(next) {
-        const shown = next.visible && !mount.visible;
+        const appeared = next.visible && !mount.visible;
         Object.assign(mount, next);
         elect();
-        if (shown) readAll();
+        if (appeared) readAll();
       },
       leave() {
         mounts.delete(mount.id);
         elect();
         if (!mounts.size) {
-          KEYS.forEach(stop);
+          halt();
           coordinators.delete(workspace);
         }
       },
@@ -133,6 +157,7 @@ function coordinator(workspace) {
       lanes: reads.lanes,
       board: reads.board,
       status: reads.status,
+      version,
       updated: ats.every(Boolean) ? Math.min(...ats) : 0,
     };
   }
@@ -148,8 +173,19 @@ export function useSync(hooks, { workspace, host, on, events, visible, boardNote
   const [, tick] = hooks.useState(0);
   const mount = hooks.useRef(null);
   const live = { host, on, events, visible: !!visible, boardNotes: !!boardNotes };
+  const latest = hooks.useRef(live);
+  latest.current = live;
+  const sync = coordinatorFor(workspace);
+  const { lanes, board, status, version, updated } = sync.snapshot();
+  const seen = hooks.useRef(version);
+  seen.current = version;
   hooks.useEffect(() => {
-    const handle = coordinatorFor(workspace).join(live, () => tick((n) => n + 1));
+    const handle = coordinatorFor(workspace).join(
+      live,
+      () => tick((n) => n + 1),
+      () => latest.current,
+      seen.current,
+    );
     mount.current = handle;
     return () => {
       mount.current = null;
@@ -159,9 +195,7 @@ export function useSync(hooks, { workspace, host, on, events, visible, boardNote
   hooks.useEffect(() => {
     mount.current?.update(live);
   }, [workspace, live.visible, live.boardNotes, host, on, events]);
-  const sync = coordinatorFor(workspace);
   const view = (r) => ({ data: r.data, error: r.error, isFetching: r.running });
-  const { lanes, board, status, updated } = sync.snapshot();
   return {
     lanes: view(lanes),
     board: view(board),
