@@ -141,14 +141,20 @@ const results = await Promise.all(
     if (after === before) return { c, ok: false, why: "the change did not apply" };
     writeFileSync(path, after);
     if (c.rebuild) execFileSync("node", ["scripts/build.mjs"], { cwd: dir });
+    const started = Date.now();
     const run = spawnSync("node", ["scripts/check-docs.mjs"], {
       cwd: dir,
       encoding: "utf8",
     });
+    const ms = Date.now() - started;
     rmSync(dir, { recursive: true, force: true });
     const out = run.stdout + run.stderr;
     return {
       c,
+      ms,
+      status: run.status,
+      signal: run.signal,
+      out,
       ok: c.pass ? run.status === 0 : run.status === 1 && out.includes(c.expect),
       why: c.pass
         ? run.status === 0
@@ -166,8 +172,25 @@ const results = await Promise.all(
     };
   }),
 );
-for (const { c, ok, why } of results) {
+for (const { c, ok, why, ms, status, signal, out } of results) {
   if (!ok) failed = true;
-  console.log((ok ? "ok   " : "FAIL ") + c.name + ": " + why);
+  console.log(
+    (ok ? "ok   " : "FAIL ") +
+      c.name +
+      ": " +
+      why +
+      (ms === undefined ? "" : " (" + ms + " ms)"),
+  );
+  if (!ok && out !== undefined) {
+    console.log(
+      "     exit " +
+        status +
+        (signal ? ", signal " + signal : "") +
+        " after " +
+        ms +
+        " ms; check output:",
+    );
+    for (const line of out.trim().split("\n").slice(-30)) console.log("     | " + line);
+  }
 }
 process.exit(failed ? 1 : 0);
