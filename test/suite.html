@@ -2156,7 +2156,7 @@ const S = {
     return { ok: initial === "board,lanes,status" && join === 0 && steady >= 2 && steady <= 3, detail: JSON.stringify({ initial, join, steadyLanes: steady }) };
   },
   async V18() {
-    const sessions = Array.from({ length: 30 }, (_, i) => ({ text: "Ibis session " + i, fields: { id: "i" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
+    const sessions = Array.from({ length: 30 }, (_, i) => ({ text: "Ibis session " + i + " about stuff", fields: { id: "i" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
     boot({ sessions }, {}, { query: "ibis" });
     await wait();
     const group = () => [...document.querySelectorAll(".past .pastGroup")].find((g) => /Recent sessions/.test(g.getAttribute("aria-label")));
@@ -2165,7 +2165,12 @@ const S = {
     const label = more?.textContent;
     more?.click(); await wait();
     const after = group()?.querySelectorAll(".pastRow").length;
-    return { ok: before === 20 && label === "Show all 30" && after === 30 && !group()?.querySelector(".pastMore"), detail: JSON.stringify({ before, label, after }) };
+    const search = document.querySelector(".searchBox input");
+    const type = async (q) => { search.value = q; search.dispatchEvent(new Event("input", { bubbles: true })); await wait(); };
+    await type(""); await type("about");
+    const fresh = group()?.querySelectorAll(".pastRow").length;
+    const again = !!group()?.querySelector(".pastMore");
+    return { ok: before === 20 && label === "Show all 30" && after === 30 && fresh === 20 && again, detail: JSON.stringify({ before, label, after, fresh, again }) };
   },
 };
 (async () => {

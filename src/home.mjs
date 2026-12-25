@@ -96,7 +96,7 @@ export default ({ h, hooks, icon, tokens }) =>
       };
     }, [popup]);
     const [folder, browse] = hooks.useState(0);
-    const [pastOpen, setPastOpen] = hooks.useState({});
+    const [pastOpen, setPastOpen] = hooks.useState({ query: "", keys: {} });
     const [attachment, preview] = hooks.useState(null);
     hooks.useEffect(() => {
       if (attachment) panel.current?.querySelector(".evidence header button")?.focus();
@@ -1714,8 +1714,15 @@ export default ({ h, hooks, icon, tokens }) =>
       pastImpl(() => ({
         button,
         cfg,
-        expand: (key) => setPastOpen({ ...pastOpen, [key]: true }),
-        expanded: pastOpen,
+        expand: (key) =>
+          setPastOpen({
+            query: options.query.trim(),
+            keys: {
+              ...(pastOpen.query === options.query.trim() ? pastOpen.keys : {}),
+              [key]: true,
+            },
+          }),
+        expanded: pastOpen.query === options.query.trim() ? pastOpen.keys : {},
         clock,
         context,
         h,
