@@ -47,7 +47,7 @@ function coordinator(workspace) {
     stop(key);
     if (!leader) return;
     const r = reads[key];
-    const took = [...r.took].sort((a, b) => a - b)[r.took.length >> 1] || 0;
+    const took = r.took.length ? Math.min(...r.took) : 0;
     const wait = Math.max(every(key), BACKOFF * took);
     timers[key] = setTimeout(() => read(key), Math.max(0, r.started + wait - Date.now()));
   }
