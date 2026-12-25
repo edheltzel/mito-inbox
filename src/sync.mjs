@@ -77,7 +77,10 @@ function coordinator(workspace) {
     const busy = KEYS.filter((key) => reads[key].running);
     const waiting = [...queue].filter(([key]) => !reads[key].running);
     if (!waiting.length) return;
-    if (!busy.length) return run(waiting.sort((a, b) => a[1] - b[1])[0][0]);
+    if (!busy.length) {
+      run(waiting.sort((a, b) => a[1] - b[1])[0][0]);
+      return pump();
+    }
     if (busy.includes("lanes") || !queue.has("lanes") || reads.lanes.running) return;
     const left = queue.get("lanes") + WAIT_BEHIND - Date.now();
     if (left <= 0) return run("lanes");
@@ -127,6 +130,7 @@ function coordinator(workspace) {
       .map(([type, keys]) =>
         on(type, () => keys.forEach(request), { scope: "workspace" }),
       );
+    pump();
   }
   function join(props, changed, current, seen) {
     const mount = { id: ++mountIds, ...props, changed, current };

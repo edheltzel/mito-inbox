@@ -1953,6 +1953,32 @@ const S = {
     y.close();
     return { ok: short.length === 0 && intoOthers.length === 0 && others.length >= 3, detail: into.length + " lanes reads started during a board or status read (" + short.length + " before waiting 200 ms); " + intoOthers.length + " board or status reads overlapped another read" };
   },
+  async Y23() {
+    const y = syncRig({ mounts: 2 });
+    await wait(600);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 5500);
+    y.show(0, false);
+    await wait(5600);
+    options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+    const mark = Date.now();
+    await wait(2000);
+    const after = y.log.filter((r) => r.at >= mark);
+    const by = [...new Set(after.map((r) => r.tab))].join(",");
+    y.close();
+    return { ok: after.filter((r) => r.key === "lanes").length >= 3 && by === "B", detail: after.length + " reads in 2 s after the hidden leader handed over, by " + (by || "nobody") };
+  },
+  async Y24() {
+    const y = syncRig({ latency: { lanes: 50, board: 3000 } });
+    const t0 = Date.now();
+    await wait(20);
+    y.emit("task-update");
+    await wait(600);
+    const lanes = y.log.filter((r) => r.key === "lanes").map((r) => r.at - t0);
+    const board = y.log.find((r) => r.key === "board")?.at - t0;
+    y.close();
+    const second = lanes[1];
+    return { ok: second !== undefined && second <= 20 + 200 + 30, detail: "board read started at " + board + " ms; queued lanes read (asked at 20 ms) started at " + second + " ms" };
+  },
 };
 (async () => {
   const out = {};
