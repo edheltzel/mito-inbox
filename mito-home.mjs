@@ -2690,6 +2690,153 @@ function statsImpl(ctx) {
   }).sort((a, b) => b.time - a.time);
 }
 
+// src/sync.mjs
+var QUERIES = { lanes: "bot.lanes", board: "bot.board", status: "bot.status" };
+var KEYS = Object.keys(QUERIES);
+var EVENTS = {
+  "ask-user": ["lanes"],
+  "ask-resolved": ["lanes", "board"],
+  "turn-start": ["lanes"],
+  "turn-done": ["lanes", "board"],
+  "task-update": ["lanes"]
+};
+var EVERY = { lanes: 1e3, board: 5e3, notes: 2e3, status: 5e3 };
+var BACKOFF = 4;
+var coordinators = /* @__PURE__ */ new Map();
+var mountIds = 0;
+function coordinator(workspace) {
+  const mounts = /* @__PURE__ */ new Map();
+  const reads = Object.fromEntries(
+    KEYS.map((key) => [
+      key,
+      {
+        data: void 0,
+        error: null,
+        at: 0,
+        started: 0,
+        took: 0,
+        running: false,
+        again: false
+      }
+    ])
+  );
+  const timers = {};
+  let leader = null;
+  let unsubscribe = [];
+  const notify = () => mounts.forEach((m) => m.changed());
+  const every = (key) => key === "board" ? [...mounts.values()].some((m) => m.visible && m.boardNotes) ? EVERY.notes : EVERY.board : EVERY[key];
+  function stop(key) {
+    clearTimeout(timers[key]);
+    timers[key] = void 0;
+  }
+  function schedule(key) {
+    stop(key);
+    if (!leader) return;
+    const r = reads[key];
+    const wait = Math.max(every(key), BACKOFF * r.took);
+    timers[key] = setTimeout(() => read(key), Math.max(0, r.started + wait - Date.now()));
+  }
+  async function read(key) {
+    const r = reads[key];
+    if (r.running) {
+      r.again = true;
+      return;
+    }
+    const from = leader;
+    if (!from) return;
+    stop(key);
+    r.running = true;
+    r.again = false;
+    r.started = Date.now();
+    try {
+      r.data = await from.host.engine.read(QUERIES[key], {});
+      r.error = null;
+      r.at = Date.now();
+    } catch (e) {
+      r.error = e instanceof Error ? e : new Error(String(e));
+    }
+    r.took = Date.now() - r.started;
+    r.running = false;
+    notify();
+    if (r.again || r.error && leader && leader !== from) read(key);
+    else schedule(key);
+  }
+  const readAll = () => KEYS.forEach(read);
+  function elect() {
+    const keep = leader && leader.visible && mounts.has(leader.id);
+    const next = keep ? leader : [...mounts.values()].find((m) => m.visible) || null;
+    if (next === leader) return;
+    unsubscribe.forEach((off) => off());
+    unsubscribe = [];
+    leader = next;
+    if (!leader) return KEYS.forEach(stop);
+    const { on, events } = leader;
+    unsubscribe = Object.entries(EVENTS).filter(([type]) => events?.includes(type)).map(([type, keys]) => on(type, () => keys.forEach(read), { scope: "workspace" }));
+  }
+  function join(props, changed) {
+    const mount = { id: ++mountIds, ...props, changed };
+    mounts.set(mount.id, mount);
+    elect();
+    if (mount.visible) readAll();
+    return {
+      update(next) {
+        const shown = next.visible && !mount.visible;
+        Object.assign(mount, next);
+        elect();
+        if (shown) readAll();
+      },
+      leave() {
+        mounts.delete(mount.id);
+        elect();
+        if (!mounts.size) {
+          KEYS.forEach(stop);
+          coordinators.delete(workspace);
+        }
+      }
+    };
+  }
+  function snapshot() {
+    const ats = KEYS.map((key) => reads[key].at);
+    return {
+      lanes: reads.lanes,
+      board: reads.board,
+      status: reads.status,
+      updated: ats.every(Boolean) ? Math.min(...ats) : 0
+    };
+  }
+  return { join, readAll, snapshot };
+}
+function coordinatorFor(workspace) {
+  if (!coordinators.has(workspace)) coordinators.set(workspace, coordinator(workspace));
+  return coordinators.get(workspace);
+}
+function useSync(hooks, { workspace, host, on, events, visible, boardNotes }) {
+  const [, tick] = hooks.useState(0);
+  const mount = hooks.useRef(null);
+  const live = { host, on, events, visible: !!visible, boardNotes: !!boardNotes };
+  hooks.useLayoutEffect(() => {
+    const handle = coordinatorFor(workspace).join(live, () => tick((n) => n + 1));
+    mount.current = handle;
+    return () => {
+      mount.current = null;
+      handle.leave();
+    };
+  }, [workspace]);
+  hooks.useLayoutEffect(() => {
+    mount.current?.update(live);
+  }, [workspace, live.visible, live.boardNotes, host, on, events]);
+  const sync = coordinatorFor(workspace);
+  const view = (r) => ({ data: r.data, error: r.error, isFetching: r.running });
+  const { lanes, board, status, updated } = sync.snapshot();
+  return {
+    lanes: view(lanes),
+    board: view(board),
+    status: view(status),
+    updated,
+    refresh: sync.readAll
+  };
+}
+
 // src/ui/threads.mjs
 function threadsImpl(ctx) {
   const {
@@ -2927,9 +3074,15 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       panel.current?.querySelector(".reader>header button")?.focus();
   }, [selected?.receipt]);
   const context = host.useContext();
-  const lanes = host.engine.useQuery("bot.lanes", {});
-  const board = host.engine.useQuery("bot.board", {});
-  const status = host.engine.useQuery("bot.status", {});
+  const sync = useSync(hooks, {
+    workspace: context?.workspace ?? "",
+    host,
+    on,
+    events,
+    visible: win.visible,
+    boardNotes: cfg.boardNotes
+  });
+  const { lanes, board, status } = sync;
   const lead = status.data?.tabId;
   const tab = lead && cell.rows?.tabs?.find((t) => t.text === lead)?.fields;
   const lane = lead && lanes.data?.lanes?.find((l) => l.tabId === lead);
@@ -2958,6 +3111,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
   }, [working, lead, on]);
   const refresh = hooks.useRef();
   const lastUpdate = hooks.useRef(Date.now());
+  if (sync.updated) lastUpdate.current = sync.updated;
   const [now, setNow] = hooks.useState(Date.now());
   hooks.useEffect(() => {
     if (!win.visible) return;
@@ -3013,35 +3167,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     const timer = setTimeout(() => tell(null), 1e4);
     return () => clearTimeout(timer);
   }, [note]);
-  refresh.current = () => {
-    const reads = [lanes, board, status];
-    if (reads.some((q) => q.isFetching)) return;
-    Promise.all(reads.map((q) => q.refetch())).then((data) => {
-      if (data.every(Boolean)) lastUpdate.current = Date.now();
-    }).catch(() => {
-    });
-  };
-  hooks.useEffect(() => {
-    if (!win.visible) return;
-    const update = () => refresh.current();
-    const subscriptions = [
-      "lane.changed",
-      "needs.you",
-      "turn.done",
-      "turn-done",
-      "ask-user",
-      "ask-update",
-      "ask-resolved",
-      "task-update",
-      "turn-start",
-      "resource-changed"
-    ].filter((type) => events.includes(type)).map((type) => on(type, update, { scope: "workspace" }));
-    const timer = setInterval(update, 5e3);
-    return () => {
-      clearInterval(timer);
-      subscriptions.forEach((off) => off());
-    };
-  }, [win.visible]);
+  refresh.current = sync.refresh;
   const boardCards = Array.isArray(board.data?.cards) ? board.data.cards : null;
   hooks.useEffect(() => {
     const migration = migrateState(cell.state);

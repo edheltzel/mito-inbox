@@ -14,11 +14,15 @@ const now = Date.now(), m = 60000, iso = (t) => new Date(t).toISOString();
 const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
 let data, state, hot, rerender, vars;
-const engine = { useQuery: (q) => { const key = q.split(".")[1]; if (key === "board" && data.boardError) return { data: undefined, error: new Error("down"), refetch: async () => {}, isFetching: false }; return { data: data[key], refetch: async () => {}, isFetching: false }; } };
+const RAW = ["turn-start", "turn-done", "task-update", "ask-user", "ask-resolved"];
+let subs = new Set();
+const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
+const emit = (type, e = {}) => [...subs].filter((s) => s.type === type).forEach((s) => s.cb({ type, ...e }));
+const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if (key === "board" && data.boardError) throw new Error("down"); return data[key]; } };
 const Home = mod({ h, hooks, icon, tokens: T });
 function App() {
   const [, tick] = hooks.useState(0);
-  rerender = () => tick((n) => n + 1);
+  rerender = () => { emit("turn-done"); tick((n) => n + 1); };
   const setState = async ({ set }) => {
     window.__writes = (window.__writes || 0) + 1;
     if (window.__failWrites) return false;
@@ -26,7 +30,7 @@ function App() {
     if (over.length) { window.__rejected = [...(window.__rejected || []), ...over]; return false; }
     state = { ...state, ...set }; tick((n) => n + 1); return true;
   };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
 }
 const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 function boot(d, s = {}, opts = {}) {
@@ -34,6 +38,7 @@ function boot(d, s = {}, opts = {}) {
   data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError };
   state = { ...base, ...s };
   hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all", ...opts } } };
+  render(null, document.getElementById("app"));
   render(h(App), document.getElementById("app"));
 }
 const rows = () => [...document.querySelectorAll(".mail.thread")].map((b) => ({ key: b.dataset.key, text: b.textContent, unread: b.classList.contains("unread") }));
@@ -41,6 +46,32 @@ const byText = (sel, text) => [...document.querySelectorAll(sel)].find((n) => n.
 const click = async (sel, text) => { const n = text ? byText(sel, text) : document.querySelector(sel); if (!n) throw new Error("missing " + sel + " " + (text || "")); n.click(); await wait(); };
 const back = async () => { await click(".reader header button", "Back"); };
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
+function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1 } = {}) {
+  render(null, document.getElementById("app"));
+  const truth = { lanes: { lanes: [lane({ tabId: "Y0", label: "Running lane", checkout: "/r/App", phase: "running" })], projects: [], closed: [] }, board: { cards: [] }, status: { tabId: "lead", enabled: true } };
+  const log = [], ys = new Set();
+  const list = ["A", "B"].slice(0, mounts).map((tab) => ({ tab, visible, open: true }));
+  let tickY = () => {};
+  const hostFor = (tab) => ({ engine: { read: async (q) => { const key = q.split(".")[1]; log.push({ key, at: Date.now(), tab }); const snap = structuredClone(truth[key]); await wait(latency[key] || 0); if (fail[key]) throw new Error("down"); return snap; } }, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } });
+  const hosts = Object.fromEntries(list.map((m) => [m.tab, hostFor(m.tab)]));
+  const onFor = (tab) => (type, cb) => { const s = { type, cb, tab }; ys.add(s); return () => ys.delete(s); };
+  const ons = Object.fromEntries(list.map((m) => [m.tab, onFor(m.tab)]));
+  function Rig() {
+    const [, t] = hooks.useState(0);
+    tickY = () => t((n) => n + 1);
+    return h("div", null, list.filter((m) => m.open).map((m) => h("div", { key: m.tab, "data-rig": m.tab }, h(Home, { host: hosts[m.tab], window: { visible: m.visible, dark: true }, on: ons[m.tab], events: RAW, intent: async () => true, cell: { state: { ...base }, vars: { BOARD_NOTES: "on" }, rows: { tabs: [], sessions: [] } }, setState: async () => true, open: () => {} }))));
+  }
+  render(h(Rig), document.getElementById("app"));
+  return {
+    log, fail,
+    set: (lanes) => { truth.lanes = { lanes, projects: [], closed: [] }; },
+    emit: (type) => [...ys].filter((s) => s.type === type).forEach((s) => s.cb({ type, checkout: "/r/App" })),
+    show: (i, v) => { list[i].visible = v; tickY(); },
+    drop: (i) => { list[i].open = false; tickY(); },
+    section: (tabId) => { const rig = document.querySelector("[data-rig]:last-child") || document; const n = [...rig.querySelectorAll(".mail.thread")].find((b) => b.dataset.key?.endsWith("/" + tabId) && b.getClientRects().length); return n ? n.closest("section")?.querySelector(".heading")?.textContent.replace(/\d+$/, "").trim() || null : null; },
+    close: () => render(null, document.getElementById("app")),
+  };
+}
 const S = {
   async F01() {
     boot({ lanes: [lane({ tabId: "L1", label: "Fix bug", checkout: "/r/App", phase: "running" }), lane({ tabId: "L2", label: "Fix bug", checkout: "/r/App", phase: "running" })], closed: [], cards: [{ id: "C1", title: "Fix bug", laneTabId: "L1", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }] });
@@ -1626,9 +1657,132 @@ const S = {
       return { ok: wide.scrolls && narrow.scrolls && wide.inside && narrow.inside && wide.abovReply && narrow.abovReply, detail: JSON.stringify({ wide, narrow }) };
     } finally { app.style.width = ""; style.remove(); }
   },
+  async Y01() {
+    const y = syncRig({ latency: { lanes: 300 } });
+    await wait(400);
+    y.set([lane({ tabId: "Y1", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y1", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.log.length = 0;
+    y.emit("ask-user");
+    await wait(100);
+    y.emit("ask-user"); y.emit("task-update"); y.emit("turn-start");
+    await wait(260);
+    const lanesReads = y.log.filter((r) => r.key === "lanes").map((r) => r.at - t0);
+    const replay = lanesReads.filter((t) => t >= 280 && t <= 340).length;
+    const extra = lanesReads.filter((t) => t > 20 && t < 280).length;
+    await wait(400);
+    const under = y.section("Y1");
+    y.close();
+    return { ok: replay === 1 && extra === 0 && under === "Needs you" && lanesReads[0] < 20, detail: "lanes reads at " + lanesReads.join(",") + " ms; replay " + replay + "; row under " + under };
+  },
+  async Y02() {
+    const y = syncRig({ visible: false });
+    await wait(1500);
+    const hidden = y.log.length;
+    y.set([lane({ tabId: "Y2", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y2", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.show(0, true);
+    await wait(60);
+    const first = ["lanes", "board", "status"].map((k) => y.log.find((r) => r.key === k)?.at - t0);
+    const shown = y.section("Y2") === "Needs you";
+    y.close();
+    return { ok: hidden === 0 && first.every((t) => t >= 0 && t < 30) && shown, detail: "reads while hidden " + hidden + "; first reads after show " + first.join(",") + " ms; row " + shown };
+  },
+  async Y03() {
+    const y = syncRig({ latency: { board: 3000, lanes: 50 } });
+    await wait(200);
+    y.set([lane({ tabId: "Y3", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y3", question: "Go?" } })]);
+    const t0 = Date.now();
+    y.emit("turn-done");
+    let at = 0;
+    while (Date.now() - t0 < 1500) { if (y.section("Y3") === "Needs you") { at = Date.now() - t0; break; } await wait(5); }
+    y.close();
+    return { ok: at > 0 && at < 200, detail: "row moved after " + at + " ms while the board read takes 3000 ms" };
+  },
+  async Y04() {
+    const y = syncRig({});
+    await wait(300);
+    y.show(0, false);
+    await wait(50);
+    y.log.length = 0;
+    y.emit("ask-user");
+    await wait(6000);
+    const n = y.log.length;
+    y.close();
+    return { ok: n === 0, detail: n + " reads in 6 s while hidden" };
+  },
+  async Y05() {
+    const y = syncRig({ latency: { lanes: 400 } });
+    await wait(500);
+    y.log.length = 0;
+    await wait(5000);
+    const starts = y.log.filter((r) => r.key === "lanes").map((r) => r.at);
+    const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+    await wait(420);
+    const before = y.log.length;
+    const t0 = Date.now();
+    y.emit("ask-user");
+    await wait(10);
+    const event = y.log.slice(before).find((r) => r.key === "lanes");
+    const now0 = event ? event.at - t0 : -1;
+    y.close();
+    return { ok: gaps.length >= 2 && gaps.every((g) => g >= 1590) && now0 >= 0 && now0 < 10, detail: "timer gaps " + gaps.join(",") + " ms; event read after " + now0 + " ms" };
+  },
+  async Y06() {
+    const count = async (mounts) => {
+      const y = syncRig({ mounts });
+      await wait(200); y.log.length = 0; await wait(4000);
+      const timed = y.log.filter((r) => r.key === "lanes").length;
+      const before = y.log.length;
+      y.emit("turn-done"); await wait(50);
+      const event = y.log.length - before;
+      const tabs = new Set(y.log.map((r) => r.tab)).size;
+      y.close();
+      return { timed, event, tabs };
+    };
+    const a = await count(1), b = await count(2);
+    return { ok: Math.abs(a.timed - b.timed) <= 1 && a.event === b.event && b.tabs === 1, detail: "lanes reads in 4 s " + a.timed + " vs " + b.timed + "; reads per event " + a.event + " vs " + b.event + "; reading mounts " + b.tabs };
+  },
+  async Y07() {
+    const y = syncRig({ mounts: 2 });
+    await wait(300);
+    const lead = y.log.at(-1)?.tab;
+    y.drop(0);
+    await wait(50);
+    y.log.length = 0;
+    y.set([lane({ tabId: "Y7", label: "Y lane", checkout: "/r/Other", phase: "waiting", ask: { askId: "y7", question: "Go?" } })]);
+    await wait(1300);
+    const by = [...new Set(y.log.map((r) => r.tab))];
+    const shown = y.section("Y7") === "Needs you";
+    y.close();
+    return { ok: lead === "A" && by.length === 1 && by[0] === "B" && shown, detail: "leader " + lead + " closed; reads by " + by.join(",") + "; row " + shown };
+  },
+  async Y08() {
+    const y = syncRig({ fail: { lanes: true } });
+    await wait(200);
+    const down = /Cannot reach Mito/.test(document.getElementById("app").textContent);
+    y.fail.lanes = false;
+    y.set([lane({ tabId: "Y8", label: "Y lane", checkout: "/r/App", phase: "waiting", ask: { askId: "y8", question: "Go?" } })]);
+    await click("button", "Retry");
+    await wait(100);
+    const shown = y.section("Y8") === "Needs you";
+    y.close();
+    return { ok: down && shown, detail: "error shown " + down + "; after Retry row " + shown };
+  },
+  async Y09() {
+    const pulses = (manifest.pulses || []).map((p) => p.id + ":" + p.url + ":" + p.every).join(" ");
+    const want = "git:engine://git/changes:60 sessions:engine://sessions/recent:60 tabs:engine://tabs/open:5";
+    const helpers = ["helper", "helpers", "process", "server", "serve"].filter((k) => k in manifest);
+    const y = syncRig({});
+    await wait(300); y.log.length = 0; await wait(2000);
+    const other = y.log.filter((r) => !["lanes", "board", "status"].includes(r.key)).length;
+    y.close();
+    return { ok: pulses === want && !helpers.length && other === 0, detail: "pulses " + pulses + "; helpers " + helpers.join(",") + "; add-on reads " + other };
+  },
 };
 (async () => {
   const out = {};
+  boot({}); await wait(300); render(null, document.getElementById("app"));
   for (const id of (P.get("s") || Object.keys(S).join(",")).split(",")) {
     try { out[id] = await S[id](); } catch (e) { out[id] = { ok: false, detail: "error: " + e.message }; }
     render(null, document.getElementById("app"));

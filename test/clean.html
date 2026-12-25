@@ -21,7 +21,7 @@ const calls = [];
 function App() {
   const [, tick] = hooks.useState(0);
   rerender = () => tick((n) => n + 1);
-  const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
+  const engine = { read: async (q) => data[q.split(".")[1]] };
   const setState = async ({ set }) => { state = { ...state, ...set }; tick((n) => n + 1); return true; };
   return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot: { data: {} } }, window: { visible: true, dark: true }, on: () => () => {}, events: [], intent: async (name, args) => { calls.push({ name, ...args }); return true; }, cell: { state, vars: defaults, rows: { tabs: [], sessions: [] } }, setState, open: () => {} });
 }

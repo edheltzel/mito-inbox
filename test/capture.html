@@ -53,7 +53,7 @@ const cards = [
 ];
 const data = { lanes: { lanes, projects: [], closed }, board: { cards }, status: { tabId: "lead", enabled: true, cache: { warm: true, expiresAt: now + 58 * m, ttlMs: 60 * m } } };
 let state = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
-const engine = { useQuery: (q) => ({ data: data[q.split(".")[1]], refetch: async () => {}, isFetching: false }) };
+const engine = { read: async (q) => data[q.split(".")[1]] };
 const Home = mod({ h, hooks, icon, tokens: T });
 const hot = { data: { inbox: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all" } } };
 let tick = () => {};
