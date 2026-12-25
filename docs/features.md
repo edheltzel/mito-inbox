@@ -22,7 +22,7 @@ A **thread** is one row in the list. It holds everything about one piece of work
 | TH-3 | Read and unread | A new message marks its thread unread (bold). Opening the thread marks all of it read. | Inbox list | - | `state:seen` `state:opened` `state:unread` `control:Unread` | F06, F07, R16, M03 |
 | TH-4 | Split and rejoin | Split into own thread moves one message out of a thread. Split lane moves all of one lane's messages. The original thread keeps a marker with Rejoin. | Reader, message menu | - | `export:src/actions.mjs#dropSplitImpl` `state:splits` | F05, F03, R03 |
 | TH-5 | Failed and stopped lanes under Updates | When switched on, a failed or stopped lane that asks nothing becomes an unread update that shows its reason, and failures count in the failed total. A lane that still asks you something stays under Needs you. | Settings | - | `state:show_failures` `control:Show failed and stopped lanes under Updates` | Y10, Y11, Y12, Y13, Y14, Y15 |
-| TH-6 | Live updates | While the panel is visible it reads lanes every 500 ms, the board every 2 s (5 s with board notes off) and status every 5 s. Showing the panel again reads all three at once. A lane event from this project reads lanes at once; a finished turn or an answered question also reads the board. Status is read only on its timer and when the panel is shown. Nothing is read while the panel is hidden. | Whole panel | - | `export:src/sync.mjs#useSync` | Y01, Y02, Y03, Y04, Y05, Y06, Y07, Y16, Y17, Y18, Y19, Y20, Y21, Y22, Y23, Y24 |
+| TH-6 | Live updates | While the panel is visible it reads lanes every 500 ms, the board every 2 s (5 s with board notes off) and status every 5 s. Showing the panel again, Refresh now in Settings and Retry after a failed read each read all three at once. A lane event from this project reads lanes at once; a finished turn or an answered question also reads the board. Status is read only on its timer and when the panel is shown. Nothing is read while the panel is hidden. | Whole panel | - | `export:src/sync.mjs#useSync` | Y01, Y02, Y03, Y04, Y05, Y06, Y07, Y16, Y17, Y18, Y19, Y20, Y21, Y22, Y23, Y24 |
 | TH-7 | Running step | A running lane shows the step it is on now, such as its current to-do. | Inbox list, reader | - | `export:src/steps.mjs#stepFor` `export:src/steps.mjs#stepLine` | F02, R12 |
 | TH-8 | Relative times | Shows ages such as 5m or 2h instead of clock times. | Settings | - | `state:relative` `control:Relative times` `export:src/util.mjs#age` `export:src/util.mjs#today` | capture:v=settings |
 
@@ -33,8 +33,8 @@ The **reader** is the view that opens when you click a thread. An **ask** is a q
 | ID | Feature | What it does | Where | Needs | Covers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | RD-1 | Question first | Shows the question and its choices first, then the context and who sent it. The reply box stays at the bottom. | Reader | - | `export:src/ui/reader.mjs#detailImpl` `export:src/ui/reader.mjs#conversationImpl` `export:src/ui/question.mjs#questionImpl` `control:Back` `control:Your reply` `control:Pick an option or write a reply` `control:Other…` | N02, B2, capture:v=reader |
-| RD-2 | Reply | Picking a choice writes it into the reply box. Send delivers the box to your agent. An answer to a lane's question goes to that lane and starts with `Answer <lane> (<id>):`. A reply to a board notice that names no lane goes to your agent and starts with `Regarding <project> / <title>:`. | Reader | - | `export:src/ui/composer.mjs#sendImpl` `intent:reply` `state:history` `state:sent` `control:Reply` `key:enter` `key:r` `key:1-9` | B2, U1, X03 |
-| RD-3 | Retry a failed send | A reply that was not delivered shows Failed, retry; clicking it sends it again with a new receipt. | Reader, Sending section | `RECEIPTS` | `export:src/ui/composer.mjs#retryImpl` `state:outbox` | P1A, RC1 |
+| RD-2 | Reply | Picking a choice writes it into the reply box. Send delivers the box to your lead agent (the agent name, such as Mito). An answer to a lane's question starts with `Answer <lane> (<id>):` so the lead agent knows which lane it is for. A reply to a board notice that names no lane starts with `New message for <agent>: Regarding <project> / <title>:`. | Reader | - | `export:src/ui/composer.mjs#sendImpl` `intent:reply` `state:history` `state:sent` `control:Reply` `key:enter` `key:r` `key:1-9` | B2, U1, X03 |
+| RD-3 | Retry a failed send | A reply that was not delivered shows Failed, retry in the list. Open it and click Retry to send it again with a new receipt. | Reader, Sending section | `RECEIPTS` | `export:src/ui/composer.mjs#retryImpl` `state:outbox` | P1A, RC1 |
 | RD-4 | Add a note to a choice | Opens a note box of up to 500 characters under a question. The note goes into your reply with the choice. | Reader | - | `control:Add note` | capture:v=reader |
 | RD-5 | New message | Writes a message to your agent that is not an answer to a question. | Reader | - | `intent:compose` `control:New message` `control:Cancel` | capture:v=compose |
 | RD-6 | Mark unread | Marks the open or focused thread unread again (U). | Reader, message menu | - | `export:src/actions.mjs#markUnreadImpl` `control:Mark unread · U` `control:Message actions` `key:u` | F04, M03 |
@@ -82,7 +82,7 @@ The **top bar** sits above the list and holds quick filters.
 
 | ID | Feature | What it does | Where | Needs | Covers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| SG-1 | Sort | In the Task (threads) view, Urgency and Newest both show the newest thread first, and Project orders by project name. In the Single messages view, Urgency keeps the grouped sections, while Newest and Project show one flat list ordered by time or by project name. | Toolbar | - | `control:Sort` `control:Urgency` `control:Newest` | F09, capture:v=sheets |
+| SG-1 | Sort | Sorting works inside each section, never across sections, so an older Needs you thread still shows above a newer Running thread. In the Task (threads) view, Urgency and Newest both put the newest thread first in each section, and Project orders each section by project name. In the Single messages view, Urgency keeps the grouped sections, while Newest and Project show one flat list ordered by time or by project name. | Toolbar | - | `control:Sort` `control:Urgency` `control:Newest` | F09, capture:v=sheets |
 | SG-2 | Group | Shows Task (threads, the default), Single messages, Project, Type or Status. | Toolbar | - | `export:src/ui/list.mjs#groupImpl` `export:src/ui/list.mjs#itemImpl` `state:grouping` `control:Group` `control:Task (threads)` `control:Single messages` `control:Status` | F11, R04, C02 |
 
 ## Archive, skip and bulk edit
@@ -150,8 +150,8 @@ Below 800 px wide the panel changes shape.
 
 **A reply says Failed, retry.**
 
-1. Open the thread.
-2. Click **Failed, retry**.
+1. Click the failed message to open it.
+2. Click **Retry**.
 3. If it fails again, check that Mito is on in Empryo.
 
 **The panel says Offline · Retry or Cannot reach Mito.**

@@ -65,7 +65,8 @@ for (const line of features.split("\n")) {
 }
 const internal = features.split("## Internal")[1] || "";
 for (const m of internal.matchAll(/^- `([^`]+)`: \S/gm)) claimed.set(m[1], "internal");
-if (readFileSync("mito-home.mjs", "utf8") !== (await bundle()))
+const lines = (text) => text.replace(/\r\n?/g, "\n").trimEnd();
+if (lines(readFileSync("mito-home.mjs", "utf8")) !== lines(await bundle()))
   fail("mito-home.mjs is older than src/; run npm run build");
 execFileSync("sh", ["test/setup.sh"], { stdio: "inherit" });
 const inventory = new Set([...staticInventory("."), ...(await renderedControls("."))]);

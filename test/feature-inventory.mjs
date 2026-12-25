@@ -43,20 +43,45 @@ export function staticInventory(root) {
     /\/\/.*$/gm,
     "",
   );
+  const names = Array.from(
+    keyboard.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*\w+\.key\b/g),
+    (m) => m[1],
+  );
+  const v =
+    String.raw`(?<![\w$.]\s*)(?:` + names.join("|") + String.raw`)\b(?!\s*[.(\[])`;
   const quoted = String.raw`(["'\x60])((?:(?!\1).)+)\1`;
-  const literal = (text) => Array.from(text.matchAll(new RegExp(quoted, "g")), (m) => m[2]);
-  for (const m of keyboard.matchAll(new RegExp(String.raw`\bkey\s*[!=]==?\s*` + quoted, "g")))
-    items.add("key:" + m[2]);
-  for (const m of keyboard.matchAll(new RegExp(quoted + String.raw`\s*[!=]==?\s*key\b`, "g")))
-    items.add("key:" + m[2]);
-  for (const m of keyboard.matchAll(/\[([^\]]*)\]\s*\.includes\(\s*key\s*\)/g))
-    for (const k of literal(m[1])) items.add("key:" + k);
-  for (const m of keyboard.matchAll(new RegExp(String.raw`\bcase\s+` + quoted + String.raw`\s*:`, "g")))
-    items.add("key:" + m[2]);
-  for (const m of keyboard.matchAll(new RegExp(String.raw`\bkey\s*\.\s*startsWith\(\s*` + quoted, "g")))
-    items.add("key:" + m[2] + "*");
-  for (const m of keyboard.matchAll(/\/\^\[([^\]]+)\]\$\/\.test\(\s*key\s*\)/g))
-    items.add("key:" + m[1]);
+  const literal = (text) =>
+    Array.from(text.matchAll(new RegExp(quoted, "g")), (m) => m[2]);
+  const each = (pattern, add) => {
+    for (const m of keyboard.matchAll(new RegExp(pattern, "g"))) add(m);
+  };
+  if (names.length) {
+    each(v + String.raw`\s*[!=]==?\s*` + quoted, (m) => items.add("key:" + m[2]));
+    each(quoted + String.raw`\s*[!=]==?\s*` + v, (m) => items.add("key:" + m[2]));
+    each(String.raw`\[([^\]]*)\]\s*\.includes\(\s*` + v + String.raw`\s*\)`, (m) =>
+      literal(m[1]).forEach((k) => items.add("key:" + k)),
+    );
+    each(
+      String.raw`\bswitch\s*\(\s*` + v + String.raw`\s*\)\s*\{([\s\S]*?)\n\s*\}`,
+      (m) =>
+        Array.from(
+          m[1].matchAll(
+            new RegExp(String.raw`\bcase\s+` + quoted + String.raw`\s*:`, "g"),
+          ),
+          (c) => items.add("key:" + c[2]),
+        ),
+    );
+    each(
+      String.raw`(?<![\w$.]\s*)(?:` +
+        names.join("|") +
+        String.raw`)\s*\.\s*startsWith\(\s*` +
+        quoted,
+      (m) => items.add("key:" + m[2] + "*"),
+    );
+    each(String.raw`\/\^\[([^\]]+)\]\$\/\.test\(\s*` + v + String.raw`\s*\)`, (m) =>
+      items.add("key:" + m[1]),
+    );
+  }
   return items;
 }
 

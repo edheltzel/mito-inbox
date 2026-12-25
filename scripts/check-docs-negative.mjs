@@ -84,6 +84,32 @@ const cases = [
     change: (t) => t.replace(/^\| ST-4 \| [^|]+ \| [^|]+ \|/m, "| ST-4 |  |  |"),
     expect: "ST-4 has no feature name",
   },
+  {
+    name: "compare a row's key property in the keyboard handler",
+    file: "src/keyboard.mjs",
+    rebuild: true,
+    pass: true,
+    change: (t) =>
+      t.replace(
+        "(r) => !r.receipt && r.key === e.target.dataset?.key,",
+        '(r) => !r.receipt && r.key !== "archived-row" && r.key === e.target.dataset?.key,',
+      ),
+    expect: "ok",
+  },
+  {
+    name: "check out the bundle with CRLF line endings",
+    file: "mito-home.mjs",
+    pass: true,
+    change: (t) => t.replace(/\n/g, "\r\n"),
+    expect: "ok",
+  },
+  {
+    name: "add one newline at the end of the bundle",
+    file: "mito-home.mjs",
+    pass: true,
+    change: (t) => t + "\n",
+    expect: "ok",
+  },
 ];
 const tracked = execFileSync(
   "git",
@@ -116,9 +142,16 @@ const results = await Promise.all(
     const out = run.stdout + run.stderr;
     return {
       c,
-      ok: run.status === 1 && out.includes(c.expect),
-      why:
-        run.status === 1
+      ok: c.pass ? run.status === 0 : run.status === 1 && out.includes(c.expect),
+      why: c.pass
+        ? run.status === 0
+          ? "check still passes"
+          : "check failed: " +
+            out
+              .trim()
+              .split("\n")
+              .find((l) => l.startsWith("FAIL"))
+        : run.status === 1
           ? out.includes(c.expect)
             ? c.expect
             : "failed for another reason: " + out.trim().split("\n")[0]
