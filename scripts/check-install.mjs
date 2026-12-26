@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -20,7 +21,24 @@ import { inputsOf } from "./bundle.mjs";
 import { install as runInstall } from "./install-core.mjs";
 import { stageEd } from "./stage-ed.mjs";
 
+const REAL_HOME = process.env.HOME;
+const canary = () =>
+  ["mito-home.mjs", "mito-home.json"]
+    .map((name) => {
+      const file = join(REAL_HOME, ".empryo", "morphs", name);
+      return existsSync(file)
+        ? name +
+            ":" +
+            createHash("sha256").update(readFileSync(file)).digest("hex") +
+            ":" +
+            statSync(file).mtimeMs
+        : name + ":absent";
+    })
+    .join("|");
+const canaryBefore = canary();
 process.env.HOME = mkdtempSync(join(tmpdir(), "mito-home-dir-"));
+const hostEnv = { ...process.env };
+delete hostEnv.EMPRYO_TMP;
 
 let failed = false;
 const expect = (label, ok) => {
@@ -31,8 +49,9 @@ const tmp = (name) => mkdtempSync(join(tmpdir(), "mito-" + name + "-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const edFrom = tmp("ed-build");
 await stageEd(edFrom);
-const install = (dir, ...flags) =>
-  runInstall(["--dir", dir, ...flags], { edSource: edFrom });
+const run = (args, options = {}) =>
+  runInstall(args, { env: hostEnv, tty: true, ...options });
+const install = (dir, ...flags) => run(["--dir", dir, ...flags], { edSource: edFrom });
 const failsIn = (dir, ...flags) => {
   try {
     install(dir, ...flags);
@@ -445,7 +464,7 @@ expect(
   "--ed from a missing folder stops",
   (() => {
     try {
-      runInstall(["--dir", tmp("miss"), "--ed"], {
+      run(["--dir", tmp("miss"), "--ed"], {
         edSource: join(tmp("empty"), "nope"),
       });
       return false;
@@ -463,7 +482,7 @@ expect(
     execFileSync(
       "node",
       ["scripts/install.mjs", "--dir", dir, "--ed", "--ed-from", poison],
-      { stdio: "pipe" },
+      { stdio: "pipe", env: hostEnv },
     );
   } catch {}
   expect(
@@ -484,7 +503,7 @@ for (const crafted of ["victim.txt", "../victim.txt", "mito-home.json", "ABSOLUT
   preset.helper.file = crafted === "ABSOLUTE" ? victims[1] : crafted;
   writeFileSync(join(stage, "manifest.json"), JSON.stringify(preset));
   for (const flags of [["--ed"], ["--ed", "--with", "todo"]]) {
-    runInstall(["--dir", dir, ...flags], { edSource: stage });
+    run(["--dir", dir, ...flags], { edSource: stage });
     const ok =
       victims.every((victim) => readFileSync(victim, "utf8") === "precious\n") &&
       JSON.parse(read(dir, "mito-home.json")).name === "Mito Inbox";
@@ -511,7 +530,7 @@ for (const flags of [
   const dir = tmp("args");
   let stopped = false;
   try {
-    runInstall([...(flags.includes("--dir") ? [] : ["--dir", dir]), ...flags], {
+    run([...(flags.includes("--dir") ? [] : ["--dir", dir]), ...flags], {
       edSource: edFrom,
     });
   } catch {
@@ -546,7 +565,7 @@ const snapshot = (dir) =>
   ]) {
     let threw = false;
     try {
-      runInstall(["--dir", dir, "--ed", "--with", "todo,docs"], { edSource });
+      run(["--dir", dir, "--ed", "--with", "todo,docs"], { edSource });
     } catch {
       threw = true;
     }
@@ -611,7 +630,7 @@ for (const [name, prior, flags] of [
 ]) {
   const counting = faulty(Infinity);
   const first = prepared(prior);
-  runInstall(["--dir", first.dest, ...flags], { edSource: edFrom, fs: counting.io });
+  run(["--dir", first.dest, ...flags], { edSource: edFrom, fs: counting.io });
   const total = counting.count();
   const bad = [];
   for (let at = 1; at <= total; at++) {
@@ -620,7 +639,7 @@ for (const [name, prior, flags] of [
     const fault = faulty(at);
     let threw = false;
     try {
-      runInstall(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
+      run(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
     } catch (error) {
       threw = /injected failure/.test(error.message);
     }
@@ -658,7 +677,7 @@ for (const [name, prior, flags] of [
   };
   let message = "";
   try {
-    runInstall(["--dir", dest, "--ed", "--with", "todo"], { edSource: edFrom, fs: io });
+    run(["--dir", dest, "--ed", "--with", "todo"], { edSource: edFrom, fs: io });
   } catch (error) {
     message = error.message;
   }
@@ -685,7 +704,7 @@ for (const [name, prior, flags] of [
   const bad = [];
   for (const [name, prior, flags] of scenarios) {
     const counting = faulty(Infinity);
-    runInstall(["--dir", prepared(prior).dest, ...flags], {
+    run(["--dir", prepared(prior).dest, ...flags], {
       edSource: edFrom,
       fs: counting.io,
     });
@@ -697,7 +716,7 @@ for (const [name, prior, flags] of [
         const fault = faulty([first, first + gap]);
         let message = "";
         try {
-          runInstall(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
+          run(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
         } catch (error) {
           message = error.message;
         }
@@ -739,7 +758,7 @@ for (const [name, prior, flags] of [
   const before = snapshot(dest);
   let stopped = false;
   try {
-    runInstall(["--dir", dest, "--ed", "--with", "todo"], {
+    run(["--dir", dest, "--ed", "--with", "todo"], {
       edSource: edFrom,
       fs: { token: () => "fixed" },
     });
@@ -754,7 +773,7 @@ for (const [name, prior, flags] of [
 for (const empty of ["", "   "]) {
   let stopped = false;
   try {
-    runInstall(["--dir", empty, "--ed"], { edSource: edFrom });
+    run(["--dir", empty, "--ed"], { edSource: edFrom });
   } catch {
     stopped = true;
   }
@@ -772,13 +791,92 @@ for (const empty of ["", "   "]) {
     },
   };
   try {
-    runInstall(["--dir", dest, "--ed"], { edSource: edFrom, fs: io });
+    run(["--dir", dest, "--ed"], { edSource: edFrom, fs: io });
   } catch {
     seen++;
   }
   expect(
     "a failed install into a new folder does not leave the folder it made",
     seen === 1 && !existsSync(dest),
+  );
+}
+{
+  const lane = {
+    ...hostEnv,
+    EMPRYO_TMP: join(tmp("lane"), ".empryo", "tmp", "tabs", "tab-1"),
+  };
+  const sandbox = join(process.env.HOME, ".empryo", "morphs");
+  const laneRun = (args, extra = {}) => {
+    try {
+      run(args, { edSource: edFrom, env: lane, ...extra });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const safe = join(tmp("lane-ok"), ".empryo", "tmp", "u11");
+  expect(
+    "a lane install with no --dir is refused",
+    !laneRun(["--ed"]) && !existsSync(sandbox),
+  );
+  expect(
+    "a lane install with --dir outside .empryo/tmp is refused",
+    !laneRun(["--dir", tmp("elsewhere"), "--ed"]),
+  );
+  expect(
+    "a lane install with --dir at the default folder is refused",
+    !laneRun(["--dir", sandbox, "--ed"]) && !existsSync(sandbox),
+  );
+  expect(
+    "a lane install with --dir that only mentions .empryo/tmp in a name is refused",
+    !laneRun(["--dir", join(tmp("sneaky"), ".empryo-tmp"), "--ed"]),
+  );
+  expect(
+    "a lane install with --dir under .empryo/tmp works",
+    laneRun(["--dir", safe, "--ed"]) && existsSync(join(safe, "mito-home.mjs")),
+  );
+  expect(
+    "without a terminal the default folder is refused",
+    (() => {
+      try {
+        run(["--ed"], { edSource: edFrom, env: hostEnv, tty: false });
+        return false;
+      } catch {
+        return !existsSync(sandbox);
+      }
+    })(),
+  );
+  expect(
+    "without a terminal an explicit --dir still works",
+    (() => {
+      const dir = tmp("no-tty");
+      run(["--dir", dir, "--ed"], { edSource: edFrom, env: hostEnv, tty: false });
+      return existsSync(join(dir, "mito-home.mjs"));
+    })(),
+  );
+  run(["--ed"], { edSource: edFrom, env: hostEnv, tty: true });
+  expect(
+    "from a terminal the default install lands in the sandbox HOME, not the real one",
+    existsSync(join(sandbox, "mito-home.mjs")) &&
+      sandbox.startsWith(process.env.HOME) &&
+      process.env.HOME !== REAL_HOME,
+  );
+  const cli = (env) => {
+    try {
+      execFileSync("node", ["scripts/install.mjs", "--ed"], { env, stdio: "pipe" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const fresh = tmp("cli-home");
+  expect(
+    "the command in a lane with no --dir exits with an error",
+    !cli({ ...lane, HOME: fresh }) && !existsSync(join(fresh, ".empryo")),
+  );
+  expect(
+    "the command with no terminal and no --dir exits with an error",
+    !cli({ ...hostEnv, HOME: fresh }) && !existsSync(join(fresh, ".empryo")),
   );
 }
 {
@@ -973,4 +1071,8 @@ expect("check-public fails on the Ed build's inputs", !guard(pub, "", edInputs))
         (await (await import("./bundle.mjs")).bundle({ ed: true })),
   );
 }
+expect(
+  "the real ~/.empryo/morphs/mito-home.* is unchanged across the whole check",
+  canary() === canaryBefore,
+);
 process.exit(failed ? 1 : 0);

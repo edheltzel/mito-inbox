@@ -53,4 +53,5 @@ for (const effect of mounted) {
 }
 for (const cleanup of cleanups) cleanup();
 console.log("effects run: " + mounted.length + ", cleanups run: " + cleanups.length);
+await new Promise((resolve) => setTimeout(resolve, 150));
 process.exit(0);

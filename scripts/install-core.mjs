@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 const KNOWN = ["todo", "docs", "muse"];
 const HELPER_FILE = "mito-inbox-helper.mjs";
@@ -36,7 +36,15 @@ function parse(args) {
   return found;
 }
 
-export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {}) {
+export function install(
+  args,
+  {
+    edSource = "dist/ed",
+    fs: overrides = {},
+    env = process.env,
+    tty = Boolean(process.stdin.isTTY),
+  } = {},
+) {
   const io = {
     copyFileSync,
     mkdirSync,
@@ -63,7 +71,25 @@ export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {})
   if (names.includes("muse") && !names.includes("docs"))
     stop("add-on 'muse' needs 'docs': use --with docs,muse");
 
-  const dir = given.get("--dir") || join(homedir(), ".empryo", "morphs");
+  const home = env.HOME || homedir();
+  const defaultDir = join(home, ".empryo", "morphs");
+  const dir = given.get("--dir") || defaultDir;
+  if (env.EMPRYO_TMP) {
+    const parts = resolve(dir).split(sep);
+    const underTmp = parts.some(
+      (part, i) => part === ".empryo" && parts[i + 1] === "tmp" && i + 2 < parts.length,
+    );
+    if (!given.has("--dir") || !underTmp)
+      stop(
+        "inside an Empryo lane, pass --dir <folder under .empryo/tmp>; the default folder is not touched from a lane",
+      );
+  } else if (!tty && resolve(dir) === resolve(defaultDir)) {
+    stop(
+      "with no terminal, pass --dir; the default folder " +
+        defaultDir +
+        " is only installed into from a terminal",
+    );
+  }
   const source = ed ? edSource : ".";
   const required = [
     "mito-home.mjs",
