@@ -10,6 +10,8 @@ import {
   writeFileSync,
   renameSync,
   symlinkSync,
+  lstatSync,
+  readdirSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -713,16 +715,20 @@ test("U12-01: a todo.txt swapped for a link into HOME before launch is refused, 
   assert.equal(snap.items.filter((i) => i.route).length, 0);
 });
 
-test("U12-01: a todo.txt that is already a link is refused by the guard itself", async () => {
+test("U12-13: a project todo.txt that is a real link is skipped and never run", async () => {
   const w = world();
   w.addGlobal("2026-12-01 personal one");
   const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
   writeFileSync(join(w.home, "other.txt"), "2026-12-01 other\n");
-  const snap = await read(w, {
-    beforeLaunch: (x) => x.folder === folder && 0,
-  });
-  assert.equal(snap.routes[0].error, undefined);
+  renameSync(join(folder, "todo.txt"), join(folder, "real.txt"));
+  symlinkSync(join(w.home, "other.txt"), join(folder, "todo.txt"));
+  assert.ok(lstatSync(join(folder, "todo.txt")).isSymbolicLink());
+  const snap = await read(w);
+  assert.equal(snap.routes.length, 0);
+  assert.equal(snap.skipped.length, 1);
+  assert.match(snap.skipped[0].reason, /link/);
   assert.equal(personalCount(snap, "2026-12-01 personal one"), 1);
+  assert.equal(w.calls().filter((c) => c.cwd === folder).length, 0);
 });
 
 test("U12-01: a project folder that is HOME by identity is refused", async () => {
@@ -736,16 +742,35 @@ test("U12-01: a project folder that is HOME by identity is refused", async () =>
   assert.equal(snap.routes.filter((r) => r.folder === w.home).length, 0);
 });
 
-test("U12-02: todo.txt moved just before launch is reported, never a healthy empty project", async () => {
+test("U12-02: todo.txt moved before the ls launch is refused and never recreated", async () => {
   const w = world();
   const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
   const snap = await read(w, {
-    beforeLaunch: (x) => x.folder === folder && renameSync(join(folder, "todo.txt"), join(folder, "moved.txt")),
+    beforeLaunch: (x) => {
+      if (x.folder === folder)
+        renameSync(join(folder, "todo.txt"), join(folder, "moved.txt"));
+    },
   });
   assert.ok(snap.routes[0].error, "route carries an error");
   assert.equal(snap.items.filter((i) => i.route).length, 0);
-  assert.ok(snap.created.includes(join(folder, "todo.txt")), "created file is reported");
-  assert.ok(existsSync(join(folder, "todo.txt")), "Ed's file is not deleted");
+  assert.equal(existsSync(join(folder, "todo.txt")), false, "the missing path stays absent");
+  assert.deepEqual(snap.created, []);
+  assert.equal(w.calls().filter((c) => c.cwd === folder).length, 0);
+});
+
+test("U12-02: todo.txt moved before the lsa launch is refused, never recreated, and reported on the route", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 demo task +demo dep:old"]);
+  const snap = await read(w, {
+    beforeLaunch: (x, verb) => {
+      if (x.folder === folder && verb === "lsa")
+        renameSync(join(folder, "todo.txt"), join(folder, "moved.txt"));
+    },
+  });
+  assert.equal(existsSync(join(folder, "todo.txt")), false, "the missing path stays absent");
+  assert.ok(snap.routes[0].error, "route carries an error");
+  assert.equal(snap.items.filter((i) => i.route).length, 0);
+  assert.equal(w.calls().filter((c) => c.cwd === folder && c.args[1] === "lsa").length, 0);
 });
 
 test("U12-02: todo.txt swapped while tuxedo runs discards the result", async () => {
@@ -880,4 +905,70 @@ test("U12-12: a route with a tab before todo: is read", async () => {
   assert.equal(snap.skipped.length, 0);
   assert.equal(snap.routes.length, 1);
   assert.equal(snap.items.filter((i) => i.route).length, 1);
+});
+
+test("U12-03: an lsa envelope that is not ok:true action:listall rejects the snapshot", async () => {
+  const bad = [
+    { ok: false, action: "listall" },
+    { ok: true, action: "other" },
+    { action: "listall" },
+    { ok: true },
+  ];
+  for (const envelope of bad) {
+    const w = world();
+    const folder = w.project("Demo", ["2026-12-01 Requires dep:y +demo"]);
+    writeFileSync(
+      join(folder, "todo.txt.lsa.json"),
+      JSON.stringify({
+        ...envelope,
+        todo: [],
+        done: [parse("x 2026-11-20 2026-11-01 archive +demo id:y", 1)],
+      }),
+    );
+    assert.deepEqual(await read(w), { error: "tuxedo output changed" }, JSON.stringify(envelope));
+  }
+});
+
+const emptyHome = () => realpathSync(mkdtempSync(join(tmpdir(), "mito-empty-home-")));
+
+test("U12-11: readTodos never creates a missing global list", async () => {
+  const w = world();
+  const home = emptyHome();
+  const snap = await readTodos({ home, tuxedo: w.standin, now: NOON, timeZone: NY });
+  assert.equal(snap.error, "no global list");
+  assert.deepEqual(readdirSync(home), []);
+  assert.equal(w.calls().length, 0);
+});
+
+test("U12-11: a todo.txt that is a folder is not a global list", async () => {
+  const w = world();
+  const home = emptyHome();
+  mkdirSync(join(home, "todo.txt"));
+  const snap = await readTodos({ home, tuxedo: w.standin, now: NOON, timeZone: NY });
+  assert.equal(snap.error, "no global list");
+  assert.equal(w.calls().length, 0);
+});
+
+test("U12-11: the feed never creates a missing global list", async () => {
+  const w = world();
+  const home = emptyHome();
+  const feed = createTodoFeed({ home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+  assert.equal((await feed.refresh()).error, "no global list");
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("U12-11: server startup and a GET never create a missing global list", async () => {
+  const w = world();
+  const home = emptyHome();
+  const { port, child } = await boot({ home, bin: w.bin }, ["todo"]);
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(readdirSync(home), [], "after startup");
+    const res = await get(port, "/todo?refresh=1");
+    assert.equal(res.status, 200);
+    assert.equal(unpack(JSON.parse(res.body)).error, "no global list");
+    assert.deepEqual(readdirSync(home), [], "after a GET");
+  } finally {
+    child.kill();
+  }
 });
