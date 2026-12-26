@@ -49,6 +49,7 @@ import { allConvosImpl, statsImpl } from "./threads.mjs";
 import { useSync } from "./sync.mjs";
 import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
+import { docsSelections, docsSnapshot } from "./ed.mjs";
 import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
 import { migrateFold, missedFold } from "./grouping.mjs";
@@ -251,6 +252,7 @@ export default ({ h, hooks, icon, tokens }) =>
       return () => clearInterval(timer);
     }, [win.visible]);
     const elapsed = Math.max(0, Math.floor((now - lastUpdate.current) / 1000));
+    const docsSel = docsSelections(hooks);
     const [lastOpened, remember] = hooks.useState(null);
     const [note, tell] = hooks.useState(null);
     const [picked, setPicked] = hooks.useState([]);
@@ -1959,7 +1961,26 @@ export default ({ h, hooks, icon, tokens }) =>
         theme,
         h("style", null, threadStyle),
         switcherImpl(() => ({ h, icon, setState, view })),
-        plansImpl(() => ({ h, view })),
+        plansImpl(() => ({
+          h,
+          view,
+          docs:
+            cfg.addons?.includes("docs") && (view === "plans" || view === "handoffs")
+              ? {
+                  button,
+                  copy: (text) => {
+                    try {
+                      navigator.clipboard.writeText(text);
+                    } catch {}
+                  },
+                  hooks,
+                  icon,
+                  select: (value) => docsSel.set(view, value),
+                  selection: docsSel.get(view),
+                  snapshot: docsSnapshot(cell.rows?.docs),
+                }
+              : null,
+        })),
         view === "todos" &&
           todosImpl(() => ({
             button,

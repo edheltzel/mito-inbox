@@ -212,5 +212,11 @@ These parts of the code are not features on their own. Each line says why.
 - `state:new_runs`: manifest default from 1.x; not read by the view.
 - `export:src/ed.mjs#addonsFrom`: Ed bundle only; returns the add-on names the installer baked into the bundle, or nothing when none were baked. A saved setting cannot change them.
 - `export:src/ed.mjs#addonsSection`: Ed bundle only; the Settings line that lists the add-ons that are on.
+- `export:src/ed.mjs#docsView`: Ed bundle only; the Plans and Handoffs reader for the docs add-on. It reads plan and handoff text from the docs snapshot and fetches nothing.
+- `export:src/ed.mjs#docsSnapshot`: Ed bundle only; turns the docs pulse rows into one snapshot, cached by the content of every row.
+- `export:src/ed.mjs#docsSelections`: Ed bundle only; keeps the open file of the Plans tab and of the Handoffs tab in the panel, so switching tabs loses neither.
 - `export:src/ed-off.mjs#addonsFrom`: public bundle stand-in for `ed.mjs`; no add-ons, no add-on text.
 - `export:src/ed-off.mjs#addonsSection`: public bundle stand-in for `ed.mjs`; renders nothing.
+- `export:src/ed-off.mjs#docsView`: public bundle stand-in for `ed.mjs`; no reader, so Plans and Handoffs keep their one line.
+- `export:src/ed-off.mjs#docsSnapshot`: public bundle stand-in for `ed.mjs`; returns an empty snapshot.
+- `export:src/ed-off.mjs#docsSelections`: public bundle stand-in for `ed.mjs`; keeps nothing.
