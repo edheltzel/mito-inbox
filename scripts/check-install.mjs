@@ -11,31 +11,25 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { inputsOf } from "./bundle.mjs";
 import { install as runInstall } from "./install-core.mjs";
+import {
+  accountHome,
+  changes,
+  snapshot as homeSnapshot,
+  watchCanary,
+} from "./fixtures/canary.mjs";
 import { stageEd } from "./stage-ed.mjs";
 
-const REAL_HOME = process.env.HOME;
-const canary = () =>
-  ["mito-home.mjs", "mito-home.json"]
-    .map((name) => {
-      const file = join(REAL_HOME, ".empryo", "morphs", name);
-      return existsSync(file)
-        ? name +
-            ":" +
-            createHash("sha256").update(readFileSync(file)).digest("hex") +
-            ":" +
-            statSync(file).mtimeMs
-        : name + ":absent";
-    })
-    .join("|");
-const canaryBefore = canary();
+const REAL_HOME = accountHome();
+watchCanary(REAL_HOME);
 process.env.HOME = mkdtempSync(join(tmpdir(), "mito-home-dir-"));
 const hostEnv = { ...process.env };
 delete hostEnv.EMPRYO_TMP;
@@ -366,6 +360,30 @@ for (const [label, dir] of [
     join(dir, "mito-home.mjs"),
     join(dir, "mito-home.json"),
   ).toString();
+  {
+    const out = observed(loader, join(dir, "mito-home.mjs"), join(dir, "mito-home.json"));
+    reset();
+    execFileSync(
+      "bun",
+      [
+        "--preload",
+        probe,
+        loader,
+        join(dir, "mito-home.mjs"),
+        join(dir, "mito-home.json"),
+      ],
+      {
+        env: { ...isolated, LOAD_CONTROL: "cancellable-read" },
+        stdio: "pipe",
+      },
+    );
+    const seen = counters();
+    expect(
+      label + ": a cancellable async read in a mount effect is caught",
+      seen.opens >= 1 && seen.osRead && String(out).length > 0,
+    );
+    reset();
+  }
   expect(
     label + ": the loader ran the mount effects and their cleanups",
     /effects run: [1-9]/.test(out) && counters().opens === 0,
@@ -854,6 +872,59 @@ for (const empty of ["", "   "]) {
       return existsSync(join(dir, "mito-home.mjs"));
     })(),
   );
+  {
+    const live = join(process.env.HOME, ".empryo", "morphs");
+    mkdirSync(live, { recursive: true });
+    writeFileSync(join(live, "mito-home.json"), "LIVE");
+    const liveBefore = readFileSync(join(live, "mito-home.json"), "utf8");
+    const area = join(tmp("symlinks"), ".empryo", "tmp");
+    mkdirSync(area, { recursive: true });
+    const link = join(area, "to-live");
+    symlinkSync(live, link);
+    const escape = join(area, "escape");
+    symlinkSync(tmp("outside"), escape);
+    const alias = join(tmp("alias"), "morphs-alias");
+    symlinkSync(live, alias);
+    const parentAlias = join(tmp("alias-parent"), "dotempryo");
+    symlinkSync(join(process.env.HOME, ".empryo"), parentAlias);
+    const refused = (args, extra) =>
+      !laneRun(args, extra) &&
+      readFileSync(join(live, "mito-home.json"), "utf8") === liveBefore &&
+      !existsSync(join(live, "mito-home.mjs"));
+    expect(
+      "a lane --dir that is a symlink to the live folder is refused",
+      refused(["--dir", link, "--ed"]),
+    );
+    expect(
+      "a lane --dir below a symlink that leaves .empryo/tmp is refused",
+      refused(["--dir", join(escape, "new"), "--ed"]),
+    );
+    const plainRun = (args, extra) => {
+      try {
+        run(args, { edSource: edFrom, env: hostEnv, tty: false, ...extra });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(
+      "without a terminal a symlink alias of the default folder is refused",
+      !plainRun(["--dir", alias, "--ed"]) && !existsSync(join(live, "mito-home.mjs")),
+    );
+    expect(
+      "without a terminal a path through a symlinked parent is refused",
+      !plainRun(["--dir", join(parentAlias, "morphs"), "--ed"]) &&
+        !existsSync(join(live, "mito-home.mjs")),
+    );
+    expect(
+      "a lane with EMPRYO_TMP set but empty is still a lane",
+      !laneRun(["--ed"], { env: { ...hostEnv, EMPRYO_TMP: "" } }) &&
+        !laneRun(["--dir", tmp("empty-lane"), "--ed"], {
+          env: { ...hostEnv, EMPRYO_TMP: "" },
+        }),
+    );
+    rmSync(join(live, "mito-home.json"), { force: true });
+  }
   run(["--ed"], { edSource: edFrom, env: hostEnv, tty: true });
   expect(
     "from a terminal the default install lands in the sandbox HOME, not the real one",
@@ -1071,8 +1142,68 @@ expect("check-public fails on the Ed build's inputs", !guard(pub, "", edInputs))
         (await (await import("./bundle.mjs")).bundle({ ed: true })),
   );
 }
-expect(
-  "the real ~/.empryo/morphs/mito-home.* is unchanged across the whole check",
-  canary() === canaryBefore,
-);
+{
+  const home = tmp("canary-home");
+  mkdirSync(join(home, ".empryo", "morphs"), { recursive: true });
+  const file = join(home, ".empryo", "morphs", "mito-home.mjs");
+  writeFileSync(file, "one");
+  const base = homeSnapshot(home);
+  writeFileSync(file, "two");
+  const content = changes(base, homeSnapshot(home));
+  expect(
+    "the canary names the file and says the content changed",
+    content.length === 1 &&
+      /mito-home\.mjs: content changed \(sha256 .* -> /.test(content[0]),
+  );
+  const same = homeSnapshot(home);
+  utimesSync(file, new Date(2020, 0, 1), new Date(2020, 0, 1));
+  const mtimeOnly = changes(same, homeSnapshot(home));
+  expect(
+    "the canary says when only the modification time changed",
+    mtimeOnly.length === 1 &&
+      /modification time changed, content identical/.test(mtimeOnly[0]),
+  );
+  rmSync(file);
+  expect(
+    "the canary says when a file was deleted",
+    /was deleted/.test(changes(same, homeSnapshot(home))[0] || ""),
+  );
+  expect(
+    "the canary finds the account home even when HOME is overridden",
+    execFileSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        'import { accountHome } from "./scripts/fixtures/canary.mjs"; console.log(accountHome())',
+      ],
+      { env: { ...hostEnv, HOME: "/tmp/not-the-home" } },
+    )
+      .toString()
+      .trim() === userInfo().homedir,
+  );
+  const fake = tmp("canary-fake");
+  mkdirSync(join(fake, ".empryo", "morphs"), { recursive: true });
+  writeFileSync(join(fake, ".empryo", "morphs", "mito-home.json"), "{}");
+  let result = { status: 0, stderr: "" };
+  try {
+    execFileSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `import { watchCanary } from "./scripts/fixtures/canary.mjs"; import { writeFileSync } from "node:fs"; watchCanary(${JSON.stringify(fake)}); writeFileSync(${JSON.stringify(join(fake, ".empryo", "morphs", "mito-home.json"))}, "changed"); throw new Error("boom");`,
+      ],
+      { stdio: "pipe" },
+    );
+  } catch (error) {
+    result = error;
+  }
+  expect(
+    "an uncaught exception still runs the canary comparison",
+    result.status !== 0 &&
+      /boom/.test(String(result.stderr)) &&
+      /mito-home\.json: content changed/.test(String(result.stderr)),
+  );
+}
 process.exit(failed ? 1 : 0);

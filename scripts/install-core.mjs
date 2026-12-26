@@ -4,16 +4,36 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 const KNOWN = ["todo", "docs", "muse"];
+
+function canonical(path) {
+  let rest = [];
+  let base = resolve(path);
+  while (!existsSync(base) && dirname(base) !== base) {
+    rest.unshift(basename(base));
+    base = dirname(base);
+  }
+  return join(realpathSync(base), ...rest);
+}
+
+function sameFolder(a, b) {
+  if (canonical(a) === canonical(b)) return true;
+  if (!existsSync(a) || !existsSync(b)) return false;
+  const x = statSync(a);
+  const y = statSync(b);
+  return x.dev === y.dev && x.ino === y.ino;
+}
 const HELPER_FILE = "mito-inbox-helper.mjs";
 const PLACEHOLDER = '"@@MITO_ED_ADDONS@@"';
 const FLAGS = new Set(["--ed", "--mito-mode"]);
@@ -74,8 +94,8 @@ export function install(
   const home = env.HOME || homedir();
   const defaultDir = join(home, ".empryo", "morphs");
   const dir = given.get("--dir") || defaultDir;
-  if (env.EMPRYO_TMP) {
-    const parts = resolve(dir).split(sep);
+  if ("EMPRYO_TMP" in env) {
+    const parts = canonical(dir).split(sep);
     const underTmp = parts.some(
       (part, i) => part === ".empryo" && parts[i + 1] === "tmp" && i + 2 < parts.length,
     );
@@ -83,7 +103,7 @@ export function install(
       stop(
         "inside an Empryo lane, pass --dir <folder under .empryo/tmp>; the default folder is not touched from a lane",
       );
-  } else if (!tty && resolve(dir) === resolve(defaultDir)) {
+  } else if (!tty && sameFolder(dir, defaultDir)) {
     stop(
       "with no terminal, pass --dir; the default folder " +
         defaultDir +

@@ -45,13 +45,24 @@ const props = {
   open: noop,
 };
 Home(props);
+if (process.env.LOAD_CONTROL === "cancellable-read")
+  effects.push(() => {
+    let live = true;
+    queueMicrotask(() => {
+      if (live) Bun.file(process.env.MITO_FIXTURE + "/plan.md").text();
+    });
+    return () => {
+      live = false;
+    };
+  });
 const cleanups = [];
 const mounted = effects.splice(0);
 for (const effect of mounted) {
   const cleanup = effect();
   if (typeof cleanup === "function") cleanups.push(cleanup);
 }
-for (const cleanup of cleanups) cleanup();
-console.log("effects run: " + mounted.length + ", cleanups run: " + cleanups.length);
 await new Promise((resolve) => setTimeout(resolve, 150));
+for (const cleanup of cleanups) cleanup();
+await new Promise((resolve) => setTimeout(resolve, 50));
+console.log("effects run: " + mounted.length + ", cleanups run: " + cleanups.length);
 process.exit(0);
