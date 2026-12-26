@@ -1575,3 +1575,85 @@ test("U12-23: only a 0700 folder and a 0600 file owned by the user are reused", 
   symlinkSync(target, alias);
   assert.notEqual(await idIn(alias), good);
 });
+
+test("U12-20/24: URL tokens are kept whole; invalid scheme prefixes are scrubbed, on decoded /todo", async () => {
+  const w = world();
+  const comma = "https://e.test/a,//b/c";
+  const plain = "https://e.test/1";
+  const query = "https://e.test/?q=//Work/Folder/a.md";
+  w.project("Demo", [
+    "2026-12-01 C +demo id:c note:" + comma + " report:" + comma + " pr:" + comma,
+    "2026-12-01 P +demo id:p note:" + plain + " report:" + plain + " pr:" + plain,
+    "2026-12-01 Q +demo id:q note:" + query + " report:" + query + " pr:" + query,
+    "2026-12-01 D +demo id:d note:123abc://Work/Folder/f.md report:bad_scheme://Work/Folder/f.md",
+    "2026-12-01 E +demo id:e note:123://Work/Folder/f.md",
+  ]);
+  const snap = await httpTodo(w);
+  const by = (id) => snap.items.find((i) => i.id === id);
+  for (const [id, url] of [["c", comma], ["p", plain], ["q", query]]) {
+    const i = by(id);
+    assert.equal(i.note, url, id);
+    assert.equal(i.report, url, id);
+    assert.equal(i.pr, url, id);
+    assert.ok(i.raw.includes("note:" + url + " report:" + url + " pr:" + url), i.raw);
+    assert.equal(i.noteOutside, false, id);
+  }
+  const d = by("d");
+  assert.equal(d.note, "123abc:…/f.md");
+  assert.equal(d.report, "bad_scheme:…/f.md");
+  assert.ok(d.raw.includes("note:123abc:…/f.md report:bad_scheme:…/f.md"), d.raw);
+  assert.ok(!d.raw.includes("//Work"), d.raw);
+  assert.equal(d.noteOutside, true);
+  assert.equal(by("e").note, "123:…/f.md");
+  assert.ok(by("e").raw.endsWith("note:123:…/f.md"), by("e").raw);
+  assert.equal(by("e").noteOutside, true);
+});
+
+const stateIds = async (w, state) => {
+  const { port, child } = await boot(w, ["todo"], { MITO_HELPER_STATE: state });
+  try {
+    return unpack(JSON.parse((await get(port, "/todo")).body)).routes[0].id;
+  } finally {
+    child.kill();
+    await new Promise((r) => child.once("exit", r));
+  }
+};
+
+test("U12-23: a symlinked state folder is rejected through link/ and link/., on creation and reuse", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  const empty = join(w.root, "emptystate");
+  mkdirSync(empty, { mode: 0o700 });
+  chmodSync(empty, 0o700);
+  const emptyLink = join(w.root, "emptylink");
+  symlinkSync(empty, emptyLink);
+  for (const spell of [emptyLink + "/", emptyLink + "/.", emptyLink + "//./."]) {
+    await stateIds(w, spell);
+    assert.deepEqual(readdirSync(empty), [], spell);
+  }
+  const real = join(w.root, "realstate");
+  const known = await stateIds(w, real);
+  assert.ok(existsSync(join(real, "route.key")));
+  assert.equal(await stateIds(w, real), known);
+  const link = join(w.root, "link");
+  symlinkSync(real, link);
+  for (const spell of [link, link + "/", link + "/.", link + "//./."])
+    assert.notEqual(await stateIds(w, spell), known, spell);
+  assert.equal(await stateIds(w, real + "/"), known);
+  assert.equal(await stateIds(w, real + "/."), known);
+});
+
+test("U12-23: special mode bits on the state folder or key file are rejected", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  for (const [dirMode, fileMode] of [[0o1700, 0o600], [0o700, 0o1600]]) {
+    const dir = join(w.root, "m" + dirMode.toString(8) + fileMode.toString(8));
+    const known = await stateIds(w, dir);
+    assert.equal(await stateIds(w, dir), known);
+    chmodSync(dir, dirMode);
+    chmodSync(join(dir, "route.key"), fileMode);
+    assert.equal(lstatSync(dir).mode & 0o7777, dirMode);
+    assert.equal(lstatSync(join(dir, "route.key")).mode & 0o7777, fileMode);
+    assert.notEqual(await stateIds(w, dir), known, dirMode.toString(8) + "/" + fileMode.toString(8));
+  }
+});
