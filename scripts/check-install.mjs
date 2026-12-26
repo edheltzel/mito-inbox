@@ -4,10 +4,12 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -1161,6 +1163,138 @@ for (const [label, existing] of [
     /under \.empryo\/tmp/.test(message) &&
       !existsSync(join(area, "new")) &&
       !existsSync(join(elsewhere, "..", "new")),
+  );
+}
+{
+  const dir = tmp("stage-populated");
+  writeFileSync(join(dir, "keep.txt"), "unrelated");
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "sub", "deep.txt"), "also unrelated");
+  await stageEd(dir);
+  expect(
+    "staging into a populated folder keeps its unrelated files",
+    read(dir, "keep.txt") === "unrelated" &&
+      read(dir, "sub/deep.txt") === "also unrelated" &&
+      existsSync(join(dir, "mito-home.mjs")) &&
+      existsSync(join(dir, "manifest.json")) &&
+      existsSync(join(dir, "mito-inbox-helper.mjs")),
+  );
+  const victim = tmp("stage-cli");
+  writeFileSync(join(victim, "keep.txt"), "unrelated");
+  let cliStopped = false;
+  try {
+    execFileSync("node", ["scripts/stage-ed.mjs", victim], {
+      stdio: "pipe",
+      env: hostEnv,
+    });
+  } catch {
+    cliStopped = true;
+  }
+  expect(
+    "the staging command takes no arbitrary destination and touches nothing",
+    cliStopped && readdirSync(victim).join() === "keep.txt",
+  );
+  const stage = await import("./stage-ed.mjs");
+  const tryOwned = async (name, root) => {
+    try {
+      await stage.stageOwned(name, { root });
+      return "";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  const repo = realpathSync(tmp("stage-repo"));
+  mkdirSync(join(repo, "test", "out"), { recursive: true });
+  expect(
+    "the owned build output stages into a normal repo folder",
+    (await tryOwned("dist", repo)) === "" &&
+      existsSync(join(repo, "dist", "ed", "mito-home.mjs")),
+  );
+  expect(
+    "the owned test output stages into a normal repo folder",
+    (await tryOwned("test", repo)) === "" &&
+      existsSync(join(repo, "test", "out", "ed", "mito-home.mjs")),
+  );
+  const elsewhere = realpathSync(tmp("stage-outside"));
+  const linked = realpathSync(tmp("stage-linked"));
+  symlinkSync(elsewhere, join(linked, "dist"));
+  mkdirSync(join(linked, "test"));
+  const refusedMessage = await tryOwned("dist", linked);
+  expect(
+    "a dist folder that is a symlink out of the repo is refused and nothing is written",
+    /symlink/.test(refusedMessage) && readdirSync(elsewhere).length === 0,
+  );
+  const linkedOut = realpathSync(tmp("stage-linked2"));
+  mkdirSync(join(linkedOut, "test"));
+  symlinkSync(elsewhere, join(linkedOut, "test", "out"));
+  expect(
+    "a test/out folder that is a symlink out of the repo is refused",
+    /symlink/.test(await tryOwned("test", linkedOut)) &&
+      readdirSync(elsewhere).length === 0,
+  );
+}
+for (const [label, link] of [
+  [
+    "a dangling link",
+    () => symlinkSync("/nonexistent-target-for-check", "mito-home.mjs"),
+  ],
+  ["a link to a real file", () => symlinkSync("other.txt", "mito-home.mjs")],
+]) {
+  const dest = tmp("target-link");
+  writeFileSync(join(dest, "other.txt"), "real");
+  writeFileSync(join(dest, "mito-home.json"), "OLD MANIFEST");
+  const cwd = process.cwd();
+  process.chdir(dest);
+  link();
+  process.chdir(cwd);
+  const before = readdirSync(dest)
+    .sort()
+    .map(
+      (n) =>
+        n +
+        ":" +
+        (lstatSync(join(dest, n)).isSymbolicLink()
+          ? "link>" + readlinkSync(join(dest, n))
+          : read(dest, n)),
+    )
+    .join("|");
+  let message = "";
+  try {
+    run(["--dir", dest, "--ed"], { edSource: edFrom });
+  } catch (error) {
+    message = error.message;
+  }
+  const after = readdirSync(dest)
+    .sort()
+    .map(
+      (n) =>
+        n +
+        ":" +
+        (lstatSync(join(dest, n)).isSymbolicLink()
+          ? "link>" + readlinkSync(join(dest, n))
+          : read(dest, n)),
+    )
+    .join("|");
+  expect(
+    "a destination file that is " + label + " is refused and the folder is unchanged",
+    /symlink|regular file/.test(message) && before === after,
+  );
+}
+{
+  const dest = tmp("helper-link");
+  install(dest, "--ed", "--with", "todo");
+  rmSync(join(dest, "mito-inbox-helper.mjs"));
+  symlinkSync(join(dest, "mito-home.json"), join(dest, "mito-inbox-helper.mjs"));
+  let message = "";
+  try {
+    run(["--dir", dest, "--ed"], { edSource: edFrom });
+  } catch (error) {
+    message = error.message;
+  }
+  expect(
+    "a helper file that is a symlink is not removed by a plain install",
+    /symlink|regular file/.test(message) &&
+      lstatSync(join(dest, "mito-inbox-helper.mjs")).isSymbolicLink(),
   );
 }
 {

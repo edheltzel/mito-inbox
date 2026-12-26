@@ -262,6 +262,19 @@ export function install(
     const made = statSync(root);
     pinned = { real: root, dev: made.dev, ino: made.ino };
     at("validated");
+    for (const name of touched) {
+      let info = null;
+      try {
+        info = lstatSync(join(root, name));
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      if (info && !info.isFile())
+        stop(
+          join(root, name) +
+            " is a symlink or not a regular file; remove it yourself first, nothing was changed",
+        );
+    }
     vault = io.mkdtempSync(join(dirname(root), ".mito-install-"));
     for (const name of touched)
       if (existsSync(join(root, name))) {
