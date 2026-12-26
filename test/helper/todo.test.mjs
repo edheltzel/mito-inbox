@@ -2013,6 +2013,11 @@ const BIG = [
   ["a: runs", "a:", 32768],
   ["slashes", "/", 65536],
   ["percent signs", "%", 65536],
+  ["opening brackets", "[", 65536],
+  ["closing brackets", ")", 65536],
+  ["encoded slashes", "%252F", 13000],
+  ["path components", "a/", 32768],
+  ["tagged paths", "note:/a/", 8192],
 ];
 
 for (const [name, unit, n] of BIG) {
@@ -2071,4 +2076,53 @@ test("U12-34: distinct outside path ids that display alike keep their keys", asy
   );
   assert.equal(rows[0].noteKey, docs.keyFor("/srv/a/task"));
   assert.equal(rows[1].noteKey, docs.keyFor("/srv/b/task"));
+});
+
+const tokenRow = async (text) => {
+  const { w, folder } = demoWorld();
+  w.list(folder, ["2026-12-01 N +demo id:n " + text.replaceAll("P", folder)]);
+  const snap = await read(w);
+  assert.equal(snap.error, undefined);
+  return { item: snap.items.find((i) => i.id === "n"), snap, w, folder };
+};
+
+const D44 = [
+  ["U12-32: wrapped absolute note", "note:[/Applications/Secret/x]", { note: "[…/x]", raw: "note:[…/x]", outside: true }],
+  ["U12-32: inline code absolute title", "see `/Applications/Demo/a.md` now", { raw: "see `…/a.md` now" }],
+  ["U12-32: wrapped file: without slash", "note:(file:Users/guest/doc.md)", { note: "(…/doc.md)", raw: "note:(…/doc.md)", outside: true }],
+  ["U12-32: wrapped project file URL with query", "note:(file://P/docs/a.md?ignored=/srv/y)", { note: "(docs/a.md)", raw: "note:(docs/a.md)", outside: false }],
+  ["U12-33: double-encoded path with a colon", "note:%252FUsers%252Fguest%252Fdir:secret.md", { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true }],
+  ["U12-33: single-encoded path with a colon", "note:%2FUsers%2Fguest%2Fdir:secret.md", { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true }],
+  ["U12-33: double-encoded path without a colon", "note:%252FApplications%252FSecret%252Fdoc.md", { note: "…/doc.md", raw: "note:…/doc.md", outside: true }],
+  ["U12-35: tagged URL with a path in the query", "note:docs/page.md pr:https://e.test/?q=/tmp/a", { note: "docs/page.md", raw: "note:docs/page.md pr:https://e.test/?q=/tmp/a", outside: false, pr: "https://e.test/?q=/tmp/a" }],
+  ["U12-35: mailto with a path in the query", "note:mailto:alice@example.com?body=/home/team", { note: "mailto:alice@example.com?body=/home/team", raw: "note:mailto:alice@example.com?body=/home/team", outside: false }],
+  ["U12-36: IPv6 host", "note:https://[2001:db8::1]", { note: "https://[2001:db8::1]", raw: "note:https://[2001:db8::1]", outside: false }],
+  ["U12-36: dot segment keeps the project root", "note:file://P/docs/..", { note: ".", raw: "note:.", outside: false }],
+  ["U12-36: file URL query punctuation", "note:file://P/a.md?x=!!", { note: "a.md", raw: "note:a.md", outside: false }],
+  ["U12-39: file:line:column prose", "prop validation with file:line:column", { raw: "prop validation with file:line:column" }],
+  ["D-44: a slash in prose is shown as a path", "and/or", { raw: "…/or" }],
+  ["D-44: https with a path query stays whole", "https://e.test/?q=/tmp/a", { raw: "https://e.test/?q=/tmp/a" }],
+  ["D-44: https IPv6 stays whole", "https://[2001:db8::1]", { raw: "https://[2001:db8::1]" }],
+];
+
+for (const [name, text, want] of D44) {
+  test(name, async () => {
+    const { item, snap, w } = await tokenRow(text);
+    assert.ok(item.raw.endsWith(want.raw), item.raw);
+    if (want.note !== undefined) assert.equal(item.note, want.note);
+    if (want.outside !== undefined) assert.equal(item.noteOutside, want.outside);
+    if (want.pr !== undefined) assert.equal(item.pr, want.pr);
+    for (const s of strings(snap)) {
+      assert.ok(!s.includes(w.root), s);
+      assert.ok(!s.includes("/Users/"), s);
+      assert.ok(!s.includes("/Applications/"), s);
+    }
+  });
+}
+
+test("D-44: another token never sets noteOutside", async () => {
+  const { item } = await tokenRow("note:docs/a.md report:/srv/x/y.md see /tmp/z");
+  assert.equal(item.noteOutside, false);
+  assert.equal(item.note, "docs/a.md");
+  assert.ok(item.raw.endsWith("note:docs/a.md report:…/y.md see …/z"), item.raw);
 });
