@@ -82,8 +82,23 @@ export function togglePickImpl(ctx, t, e) {
 
 export function selectAllImpl(ctx) {
   const { anchor, pickedCount, setPicked, viewThreads } = ctx();
+  const keys = viewThreads.map((t) => t.key);
   const every = viewThreads.length > 0 && pickedCount === viewThreads.length;
-  setPicked(every ? [] : viewThreads.map((t) => t.key));
+  setPicked((prev) =>
+    every
+      ? prev.filter((k) => !keys.includes(k))
+      : [...new Set([...prev, ...keys])],
+  );
+  anchor.current = null;
+}
+
+export function groupPickImpl(ctx, list) {
+  const { anchor, picked, setPicked } = ctx();
+  const keys = list.map((t) => t.key);
+  const every = keys.length > 0 && keys.every((k) => picked.includes(k));
+  setPicked((prev) =>
+    every ? prev.filter((k) => !keys.includes(k)) : [...new Set([...prev, ...keys])],
+  );
   anchor.current = null;
 }
 

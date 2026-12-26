@@ -752,6 +752,31 @@
   display: flex;
   align-items: center;
 }
+.home .groupHead.sel {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--fg) 11%, transparent);
+}
+.home .groupHead.sel .heading {
+  border-top: 0;
+  margin: 0;
+  background: transparent;
+  padding-left: 4px;
+}
+.home .groupHead .groupPick {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  margin-left: 6px;
+  padding: 0;
+  justify-content: center;
+  position: static;
+  opacity: 1;
+}
+.home .threads.picking .threadRow .mail {
+  padding-left: 20px;
+}
 .home .groupHead .heading {
   flex: 1;
   min-width: 0;
