@@ -20,7 +20,14 @@ import { join } from "node:path";
 import { request } from "node:http";
 import { createServer, connect } from "node:net";
 import { spawn } from "node:child_process";
-import { readTodos, pack, unpack, createTodoFeed } from "../../addons/ed/mito-inbox-helper.mjs";
+import {
+  injectSandbox,
+  READ_ONLY_FAILED,
+  readTodos,
+  pack,
+  unpack,
+  createTodoFeed,
+} from "../../addons/ed/mito-inbox-helper.mjs";
 
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
 const NY = "America/New_York";
@@ -992,15 +999,45 @@ test("U12-14: a dependency done in a surviving archive is found after a moved ro
   assert.equal(moved.items.find((i) => i.raw.includes("Task")).status, "ready");
 });
 
+test("U12-16: a silent sandbox refusal at the archive lookup stops the snapshot", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Wait dep:old +demo"]);
+  const refuse = join(w.bin, "refuse-lsa");
+  writeFileSync(refuse, '#!/bin/sh\ncase "$*" in *lsa*) exit 71;; esac\nshift 2\nexec "$@"\n');
+  chmodSync(refuse, 0o755);
+  injectSandbox(refuse);
+  try {
+    const snap = await read(w);
+    assert.deepEqual(snap, { error: READ_ONLY_FAILED });
+  } finally {
+    injectSandbox(process.env.MITO_TEST_PASSTHROUGH);
+  }
+});
+
+test("U12-16: a project ls the sandbox silently refuses is a read-only error on the route", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Plain +demo"]);
+  const refuse = join(w.bin, "refuse-project");
+  writeFileSync(refuse, '#!/bin/sh\ncase "$PWD" in */repos/*) exit 71;; esac\nshift 2\nexec "$@"\n');
+  chmodSync(refuse, 0o755);
+  injectSandbox(refuse);
+  try {
+    const snap = await read(w);
+    assert.equal(snap.routes[0].error, READ_ONLY_FAILED);
+    assert.equal(snap.items.filter((i) => i.route).length, 0);
+  } finally {
+    injectSandbox(process.env.MITO_TEST_PASSTHROUGH);
+  }
+});
+
 test("read-only launch: readTodos and its per-list launches fail closed too", async () => {
   const w = world();
   w.project("Demo", ["2026-12-01 Plain +demo"]);
-  const keep = process.env.MITO_TUXEDO_SANDBOX;
-  process.env.MITO_TUXEDO_SANDBOX = join(w.root, "no-such-sandbox");
+  injectSandbox(join(w.root, "no-such-sandbox"));
   try {
-    assert.deepEqual(await read(w), { error: "can't run tuxedo read-only" });
+    assert.deepEqual(await read(w), { error: READ_ONLY_FAILED });
     assert.equal(w.calls().length, 0);
   } finally {
-    process.env.MITO_TUXEDO_SANDBOX = keep;
+    injectSandbox(process.env.MITO_TEST_PASSTHROUGH);
   }
 });

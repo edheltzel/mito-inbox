@@ -20,9 +20,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { once } from "node:events";
+import { get as httpGet } from "node:http";
+import { pathToFileURL } from "node:url";
 import { createConnection, createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
+import { unpack } from "../addons/ed/mito-inbox-helper.mjs";
 import { inputsOf } from "./bundle.mjs";
 import { install as runInstall } from "./install-core.mjs";
 import {
@@ -1753,6 +1756,20 @@ const request = (port, text) =>
   );
   expect("--with todo: HEAD refused", (await get("/todo", "", "HEAD")) === 405);
   expect("--with todo: OPTIONS refused", (await get("/todo", "", "OPTIONS")) === 405);
+  let snapshot = null;
+  try {
+    snapshot = unpack(
+      JSON.parse(
+        await new Promise((resolveBody, rejectBody) =>
+          httpGet({ host: "127.0.0.1", port, path: "/todo?refresh=1" }, (res) => {
+            let out = "";
+            res.on("data", (d) => (out += d));
+            res.on("end", () => resolveBody(out));
+          }).on("error", rejectBody),
+        ),
+      ),
+    );
+  } catch {}
   const seen = counters();
   host.stop();
   expect(
@@ -1761,8 +1778,55 @@ const request = (port, text) =>
   );
   expect("--with todo: 0 document opens", seen.opens === 0 && !seen.osRead);
   expect(
-    "--with todo: the helper calls tuxedo and opens no list file",
-    seen.tuxedo >= 1 && seen.launches >= seen.tuxedo,
+    "--with todo: the helper reads tuxedo through the real write-denied sandbox",
+    snapshot?.error === undefined &&
+      snapshot?.total === 0 &&
+      lines(probeLog).some(
+        (l) => l.startsWith("launch ") && l.includes("/usr/bin/sandbox-exec"),
+      ),
+  );
+}
+{
+  const dir = tmp("pinned");
+  install(dir, "--ed", "--with", "todo");
+  const home = tmp("pinned-home");
+  writeFileSync(join(home, "todo.txt"), "");
+  const planted = tmp("pinned-bin");
+  const marker = join(planted, "marker");
+  writeFileSync(
+    join(planted, "tuxedo"),
+    '#!/bin/sh\necho x > "' + marker + '"\necho "[]"\n',
+  );
+  chmodSync(join(planted, "tuxedo"), 0o755);
+  const pass = join(planted, "pass-through");
+  writeFileSync(pass, '#!/bin/sh\nshift 2\nexec "$@"\n');
+  chmodSync(pass, 0o755);
+  const run = (extra) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          'import { readTodos } from ' +
+            JSON.stringify(pathToFileURL(join(dir, "mito-inbox-helper.mjs")).href) +
+            '; const s = await readTodos({ home: process.env.HOME }); console.log(JSON.stringify({ error: s.error ?? null, total: s.total ?? null }));',
+        ],
+        {
+          env: { PATH: planted + ":" + process.env.PATH, HOME: home, ...extra },
+          encoding: "utf8",
+        },
+      ),
+    );
+  const plain = run({});
+  expect(
+    "--with todo: the installed helper reads the planted tuxedo and cannot write",
+    plain.error === null && plain.total === 0 && !existsSync(marker),
+  );
+  const forced = run({ MITO_TUXEDO_SANDBOX: pass });
+  expect(
+    "--with todo: an inherited MITO_TUXEDO_SANDBOX pass-through changes nothing",
+    forced.error === null && forced.total === 0 && !existsSync(marker),
   );
 }
 

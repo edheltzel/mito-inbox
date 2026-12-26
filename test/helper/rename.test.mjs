@@ -12,7 +12,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTodos, SANDBOX_EXEC } from "../../addons/ed/mito-inbox-helper.mjs";
+import { injectSandbox, readTodos, SANDBOX_EXEC } from "../../addons/ed/mito-inbox-helper.mjs";
 
 const tuxedoPath = (() => {
   try {
@@ -42,7 +42,7 @@ const room = () => {
   const mover = join(root, "sandbox-exec");
   writeFileSync(
     mover,
-    '#!/bin/sh\nif [ "$PWD" = "$RENAME_CWD" ] && [ "$5" = "$RENAME_VERB" ]; then mv "$TODO_FILE" "$TODO_FILE.moved"; fi\nexec ' +
+    '#!/bin/sh\nfor last; do :; done\nif [ "$PWD" = "$RENAME_CWD" ] && [ "$last" = "$RENAME_VERB" ]; then mv "$TODO_FILE" "$TODO_FILE.moved"; fi\nexec ' +
       SANDBOX_EXEC +
       ' "$@"\n',
   );
@@ -51,15 +51,13 @@ const room = () => {
 };
 
 const renaming = async (w, cwd, verb) => {
-  const keep = ["MITO_TUXEDO_SANDBOX", "RENAME_CWD", "RENAME_VERB"].map((k) => [k, process.env[k]]);
-  Object.assign(process.env, {
-    MITO_TUXEDO_SANDBOX: w.mover,
-    RENAME_CWD: cwd,
-    RENAME_VERB: verb,
-  });
+  const keep = ["RENAME_CWD", "RENAME_VERB"].map((k) => [k, process.env[k]]);
+  Object.assign(process.env, { RENAME_CWD: cwd, RENAME_VERB: verb });
+  injectSandbox(w.mover);
   try {
     return await readTodos({ home: w.home, tuxedo: tuxedoPath, now: NOON, timeZone: "UTC" });
   } finally {
+    injectSandbox(null);
     for (const [k, v] of keep) v === undefined ? delete process.env[k] : (process.env[k] = v);
   }
 };
@@ -98,14 +96,13 @@ test("read-only launch: real tuxedo returns the same snapshot under the sandbox 
   const passthrough = join(w.root, "passthrough");
   writeFileSync(passthrough, '#!/bin/sh\nshift 2\nexec "$@"\n');
   chmodSync(passthrough, 0o755);
-  const run = (sandbox) => {
-    const before = process.env.MITO_TUXEDO_SANDBOX;
-    if (sandbox) process.env.MITO_TUXEDO_SANDBOX = sandbox;
-    else delete process.env.MITO_TUXEDO_SANDBOX;
-    return readTodos({ home: w.home, tuxedo: tuxedoPath, now: NOON, timeZone: "UTC" }).finally(() => {
-      if (before === undefined) delete process.env.MITO_TUXEDO_SANDBOX;
-      else process.env.MITO_TUXEDO_SANDBOX = before;
-    });
+  const run = async (sandbox) => {
+    injectSandbox(sandbox);
+    try {
+      return await readTodos({ home: w.home, tuxedo: tuxedoPath, now: NOON, timeZone: "UTC" });
+    } finally {
+      injectSandbox(null);
+    }
   };
   const sandboxed = await run(null);
   const plain = await run(passthrough);

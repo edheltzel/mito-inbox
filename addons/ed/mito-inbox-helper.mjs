@@ -264,35 +264,6 @@ export async function readRoutes({ home, tuxedo, timeout = 2000 }) {
 const POOL = 6;
 const CHANGED = "tuxedo output changed";
 
-function runList(tuxedo, dir, args, timeout) {
-  const launch = readOnly(tuxedo, args);
-  if (launch.error) return Promise.resolve({ error: launch.error });
-  return new Promise((done) => {
-    execFile(
-      launch.file,
-      launch.args,
-      {
-        cwd: dir,
-        env: {
-          ...process.env,
-          TODO_FILE: join(dir, "todo.txt"),
-          DONE_FILE: join(dir, "done.txt"),
-          TUXEDO_NO_UPDATE_CHECK: "1",
-        },
-        timeout,
-        killSignal: "SIGKILL",
-        maxBuffer: 32 * 1024 * 1024,
-      },
-      (error, stdout, stderr) => {
-        if (!error) return done({ out: stdout });
-        if (sandboxRefused(error, stderr)) return done({ error: READ_ONLY_FAILED });
-        if (error.code === "ENOENT") return done({ error: "tuxedo not found" });
-        done({ error: error.killed ? "tuxedo timed out" : "tuxedo failed" });
-      },
-    );
-  });
-}
-
 const clean = (r) => ({
   ...r,
   priority: r.priority ?? null,
@@ -464,7 +435,7 @@ async function guarded(bin, target, verb, ctx) {
   const doneFile = join(target.folder, "done.txt");
   const doneBefore = existsSync(doneFile);
   const checked = Date.now();
-  const got = await runList(bin, target.folder, ["--json", verb], ctx.timeout);
+  const got = await runTuxedo(bin, target.folder, ["--json", verb], ctx.timeout);
   if (!doneBefore && existsSync(doneFile)) ctx.created.push(doneFile);
   const after = look(target);
   if (!after || after.id !== gate.here.id) {
