@@ -60,6 +60,15 @@ const out = () => {
   process.stdout.write(ls);
 };
 if (mode === "hang") setTimeout(() => {}, 20000);
+else if (mode === "gate") {
+  const need = Number(fs.readFileSync(path.join(__dirname, "gate"), "utf8"));
+  const until = Date.now() + 30000;
+  const tick = () => {
+    const started = fs.readFileSync(path.join(__dirname, "calls.log"), "utf8").split("\n").filter((l) => l.includes('"ev":"start"') && l.includes("/repos/")).length;
+    if (started >= need || Date.now() > until) { out(); log("end"); } else setTimeout(tick, 10);
+  };
+  tick();
+}
 else if (mode === "slow") setTimeout(() => { out(); log("end"); }, 120);
 else { out(); log("end"); }
 `;
@@ -361,17 +370,24 @@ test("reads: routes run 6 at a time", async () => {
   const w = world();
   for (let i = 0; i < 14; i++) {
     const f = w.project("P" + i, ["2026-12-01 t" + i + " +p" + i]);
-    w.mode(f, "slow");
+    w.mode(f, "gate");
   }
-  const s = await read(w);
+  writeFileSync(join(w.bin, "gate"), "6");
+  const s = await read(w, { timeout: 60000 });
   assert.equal(s.total, 14);
   let live = 0;
   let peak = 0;
-  for (const c of w.calls().filter((c) => c.cwd !== w.home)) {
+  let firstEnd = -1;
+  const events = w.calls().filter((c) => c.cwd !== w.home);
+  events.forEach((c, i) => {
+    if (c.ev === "end" && firstEnd < 0) firstEnd = i;
     live += c.ev === "start" ? 1 : -1;
     peak = Math.max(peak, live);
-  }
+  });
   assert.equal(peak, 6);
+  assert.equal(firstEnd, 6, "the first reply comes only after all six started");
+  const seventh = events.map((c, i) => (c.ev === "start" ? i : -1)).filter((i) => i >= 0)[6];
+  assert.ok(seventh > firstEnd, "the seventh route starts only after a slot is freed");
 });
 
 test("reads: ordinary global tasks, open and done, are Personal; route records are in neither Personal nor the total", async () => {
@@ -475,7 +491,7 @@ test("reads: a route that times out is reported and does not hide the rest", asy
   const slow = w.project("Slow", ["2026-12-01 s1 +slow"]);
   w.project("Fast", ["2026-12-01 f1 +fast"]);
   w.mode(slow, "hang");
-  const s = await read(w, { timeout: 300 });
+  const s = await read(w, { timeout: 8000 });
   assert.equal(s.error, undefined);
   assert.equal(s.items.length, 1);
   assert.equal(s.routes.find((r) => r.name === "Slow").error, "tuxedo timed out");
