@@ -316,7 +316,7 @@ function parseRows(out) {
 function parseListAll(out) {
   try {
     const data = JSON.parse(out);
-    if (!data) return null;
+    if (!data || data.ok !== true || data.action !== "listall") return null;
     const todo = cleaned(data.todo);
     const done = cleaned(data.done);
     return todo && done ? { ...data, todo, done } : null;
@@ -423,11 +423,14 @@ const leaf = (folder) => join(folder, "todo.txt");
 const idOf = (st) => st.dev + ":" + st.ino;
 const REFUSED = "todo.txt is not a plain file in its own folder";
 const MOVED = "todo.txt changed while it was read";
+const NO_GLOBAL = "no global list";
 const notRoute = (r) => !r.contexts.includes("route");
 
 function look(target) {
   try {
-    const st = target.strict ? lstatSync(leaf(target.folder)) : statSync(leaf(target.folder));
+    const st = target.strict
+      ? lstatSync(leaf(target.folder))
+      : statSync(leaf(target.folder));
     if (!st.isFile()) return null;
     return { id: idOf(st), size: st.size, born: st.birthtimeMs };
   } catch {
@@ -451,10 +454,10 @@ function admit(target, homeId) {
 }
 
 async function guarded(bin, target, verb, ctx) {
+  ctx.hook?.(target, verb);
   const gate = admit(target, ctx.homeId);
-  if (gate.reason) return { error: gate.reason };
-  if (ctx.base.get(target.folder) !== gate.here.id) return { error: MOVED };
-  ctx.hook?.(target);
+  if (gate.reason) return { error: gate.reason, moved: true };
+  if (ctx.base.get(target.folder) !== gate.here.id) return { error: MOVED, moved: true };
   const doneFile = join(target.folder, "done.txt");
   const doneBefore = existsSync(doneFile);
   const checked = Date.now();
@@ -464,7 +467,7 @@ async function guarded(bin, target, verb, ctx) {
   if (!after || after.id !== gate.here.id) {
     if (after && after.size === 0 && after.born >= checked - 1000)
       ctx.created.push(leaf(target.folder));
-    return { error: MOVED };
+    return { error: MOVED, moved: true };
   }
   return got;
 }
@@ -489,6 +492,8 @@ export async function readTodos({
 } = {}) {
   const bin = tuxedo || findTuxedo();
   if (!bin) return { error: "tuxedo not found" };
+  if (!look({ folder: home, strict: false }))
+    return { error: NO_GLOBAL, at: Number(now) };
   const read = await readRoutes({ home, tuxedo: bin, timeout });
   if (read.error) return { error: read.error };
   const globalRows = cleaned(read.rows);
@@ -519,15 +524,19 @@ export async function readTodos({
   });
   if (ran.some((r) => r.changed)) return { error: CHANGED };
 
-  const sources = [
+  let sources = [
     { route: null, rows: globalRows.filter((r) => !r.contexts.includes("route")) },
     ...ran.filter((r) => r.rows),
   ];
-  const known = new Map();
-  for (const { rows } of sources)
-    for (const row of rows)
-      for (const id of rawTags(row.raw, "id"))
-        if (!known.has(id)) known.set(id, row.done);
+  const index = () => {
+    const known = new Map();
+    for (const { rows } of sources)
+      for (const row of rows)
+        for (const id of rawTags(row.raw, "id"))
+          if (!known.has(id)) known.set(id, row.done);
+    return known;
+  };
+  let known = index();
 
   const wanted = new Set(
     sources.flatMap(({ rows }) =>
@@ -539,12 +548,26 @@ export async function readTodos({
     const lists = [homeTarget, ...ran.filter((r) => r.rows).map((r) => target(r.route))];
     const all = await pool(lists, POOL, async (list) => {
       const got = await guarded(bin, list, "lsa", ctx);
+      if (got.moved) return { moved: true };
       if (got.error) return null;
       return parseListAll(got.out) ?? { changed: true };
     });
     if (all.some((data) => data?.changed)) return { error: CHANGED };
+    if (all[0]?.moved) return { error: MOVED };
+    const lost = new Set();
+    all.forEach((data, i) => {
+      if (!data?.moved) return;
+      const entry = ran.find((r) => r.route.folder === lists[i].folder);
+      entry.error = MOVED;
+      delete entry.rows;
+      lost.add(entry);
+    });
+    if (lost.size) {
+      sources = sources.filter((src) => !lost.has(src));
+      known = index();
+    }
     for (const data of all)
-      for (const row of data ? [...data.done, ...data.todo].filter(notRoute) : [])
+      for (const row of data?.done ? [...data.done, ...data.todo].filter(notRoute) : [])
         for (const id of rawTags(row.raw, "id"))
           if (missing.includes(id) && !known.has(id) && row.done) known.set(id, true);
   }
