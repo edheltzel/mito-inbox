@@ -3211,6 +3211,106 @@ const S = {
       style.remove();
     }
   },
+  async U21J() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "R" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    const open = () => !!document.querySelector(".statusMenu");
+    const win = window, Real = win.ResizeObserver, made = [];
+    win.ResizeObserver = class extends Real {
+      constructor(cb) { super(cb); this.cb = cb; made.push(this); }
+    };
+    const fire = async () => { made.forEach((o) => o.cb([], o)); await wait(150); };
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.click();
+      await wait(400);
+      const stays = open();
+      app.style.width = "1100px";
+      await wait(400);
+      await fire();
+      const staysWhileVisible = open();
+      app.style.width = "345px";
+      await wait(400);
+      await fire();
+      const goneRail = !open();
+      const focusRail = document.activeElement !== document.body;
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]').click();
+      await wait(400);
+      const sheetOpen = open();
+      app.style.width = "1200px";
+      await wait(400);
+      await fire();
+      const goneSheet = !open();
+      return { ok: stays && staysWhileVisible && goneRail && focusRail && sheetOpen && goneSheet, detail: JSON.stringify({ stays, staysWhileVisible, goneRail, focusRail, sheetOpen, goneSheet }) };
+    } finally {
+      app.style.width = "";
+      win.ResizeObserver = Real;
+      style.remove();
+    }
+  },
+  async U21K() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "F" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    const where = () => { const a = document.activeElement; return a === document.body ? "BODY" : a.className + ":" + (a.getAttribute("aria-label") || a.textContent.trim().slice(0, 14)); };
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.click();
+      await wait(300);
+      document.activeElement.click();
+      await wait(300);
+      const afterFirst = where();
+      const firstOk = document.activeElement === more;
+      more.click();
+      await wait(300);
+      [...document.querySelectorAll(".statusMenu button")].at(-1).focus();
+      document.activeElement.click();
+      await wait(300);
+      const afterRegroup = where();
+      const regroupOk = document.activeElement === more;
+      const main = document.querySelector(".layout > nav .footNav .navItemRow .nav");
+      main.focus();
+      main.click();
+      await wait(300);
+      const mainOk = document.activeElement === main;
+      app.style.width = "500px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const toggle = document.querySelector(".navBtn");
+      document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]').click();
+      await wait(300);
+      document.activeElement.click();
+      await wait(300);
+      const sheetMenuOk = document.activeElement === toggle && !document.querySelector(".navSheet");
+      const afterSheetMenu = where();
+      await click(".navBtn");
+      const sheetMain = document.querySelector(".navSheet .footNav .navItemRow .nav");
+      sheetMain.focus();
+      sheetMain.click();
+      await wait(300);
+      const sheetMainOk = document.activeElement === toggle;
+      const afterSheetMain = where();
+      return { ok: firstOk && regroupOk && mainOk && sheetMenuOk && sheetMainOk, detail: JSON.stringify({ afterFirst, afterRegroup, mainOk, afterSheetMenu, afterSheetMain }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
   async U21G() {
     const intent = manifest.intents?.status;
     return { ok: JSON.stringify(intent) === JSON.stringify({ mito: { prompt: "{{text}}" } }) && !("label" in (intent?.mito || {})), detail: JSON.stringify(intent) };

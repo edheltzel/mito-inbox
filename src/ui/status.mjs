@@ -9,7 +9,8 @@ export function statusRowImpl(ctx) {
       {
         className: "nav",
         title: "Ask " + agent + " for a status check",
-        onClick: () => send("Status check"),
+        "data-tip": "Ask " + agent + " for a status check",
+        onClick: (e) => send("Status check", e.currentTarget),
       },
       icon("clipboard-check"),
       "Status check",
@@ -21,6 +22,7 @@ export function statusRowImpl(ctx) {
         "aria-expanded": expanded,
         "aria-label": "Regroup a project",
         title: "Regroup a project",
+        "data-tip": "Regroup a project",
         onClick: toggle,
       },
       icon("chevron-up"),

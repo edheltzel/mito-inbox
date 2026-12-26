@@ -103,14 +103,32 @@ export default ({ h, hooks, icon, tokens }) =>
       const dismiss = (e) => {
         if (outside(e)) setStatusAt(null);
       };
-      const resize = () => setStatusAt(null);
+      const anchor = statusAt.trigger;
+      const follow = () => {
+        if (!anchor?.isConnected || !anchor.getClientRects().length) {
+          const held = el.contains(doc.activeElement);
+          setStatusAt(null);
+          if (held) settleFocus(anchor);
+          return;
+        }
+        const at = (anchor.closest(".navItemRow") || anchor).getBoundingClientRect();
+        if (at.left !== statusAt.x || at.top !== statusAt.y)
+          setStatusAt({ ...statusAt, x: at.left, y: at.top });
+      };
+      const watch =
+        typeof view.ResizeObserver === "function"
+          ? new view.ResizeObserver(follow)
+          : null;
+      watch?.observe(home);
+      if (anchor) watch?.observe(anchor);
       doc.addEventListener("pointerdown", dismiss, true);
       doc.addEventListener("focusin", dismiss);
-      view.addEventListener("resize", resize);
+      view.addEventListener("resize", follow);
       return () => {
+        watch?.disconnect();
         doc.removeEventListener("pointerdown", dismiss, true);
         doc.removeEventListener("focusin", dismiss);
-        view.removeEventListener("resize", resize);
+        view.removeEventListener("resize", follow);
       };
     }, [statusAt]);
     const popover = [
@@ -1276,12 +1294,28 @@ export default ({ h, hooks, icon, tokens }) =>
     }
     const statusOn = !!status.data?.enabled;
     const statusPlace = places.length === 1 ? places[0] : null;
-    function closeStatus() {
-      setStatusAt(null);
-      document.activeElement?.closest?.(".statusMenu") &&
-        panel.current?.querySelector('.navItemRow [aria-expanded="true"]')?.focus();
+    function settleFocus(from) {
+      const home = panel.current;
+      if (!home) return;
+      const live = (el) => !!el?.isConnected && el.getClientRects().length > 0;
+      const sheet = home.querySelector(".navSheet");
+      [
+        sheet?.contains(from) ? null : from,
+        home.querySelector(".narrowTop .navBtn"),
+        home.querySelector(".layout > nav .navItemRow .more"),
+        home,
+      ]
+        .find(live)
+        ?.focus({ preventScroll: true });
     }
-    async function sendStatus(words) {
+    function closeStatus() {
+      const from = statusAt?.trigger;
+      const held = document.activeElement?.closest?.(".statusMenu");
+      setStatusAt(null);
+      if (held) settleFocus(from);
+    }
+    async function sendStatus(words, from) {
+      settleFocus(from || statusAt?.trigger);
       setStatusAt(null);
       if (popup === "nav") menu(null);
       let sent = false;
@@ -1305,7 +1339,12 @@ export default ({ h, hooks, icon, tokens }) =>
           const at = (
             e.currentTarget.closest(".navItemRow") || e.currentTarget
           ).getBoundingClientRect();
-          setStatusAt({ x: at.left, y: at.top, sheet });
+          setStatusAt({
+            x: at.left,
+            y: at.top,
+            sheet,
+            trigger: e.currentTarget,
+          });
         },
       }));
     const statusMenu = () =>

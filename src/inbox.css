@@ -903,6 +903,29 @@
 .home .navSheet .footNav .navItemRow .more {
   width: var(--hit);
 }
+.home nav .footNav [data-tip] {
+  position: relative;
+}
+.home nav .footNav [data-tip]:is(:hover, :focus-visible)::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 4px);
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fg);
+  color: var(--background);
+  z-index: 5;
+  pointer-events: none;
+}
+.home nav .footNav .more[data-tip]:is(:hover, :focus-visible)::after {
+  left: auto;
+  right: 0;
+}
 .home .statusMenu {
   position: fixed;
   visibility: hidden;
