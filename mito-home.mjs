@@ -1196,7 +1196,11 @@ function threadSectionImpl(ctx, key, label, list, defaultOpen = true, selectable
           title: name2,
           onClick: () => groupPick(list)
         },
-        h("span", { className: "box" }, on === 0 ? "" : on === list.length ? "✓" : "–")
+        h(
+          "span",
+          { className: "box" },
+          on === 0 ? "" : on === list.length ? "✓" : "–"
+        )
       ),
       heading
     ) : heading,
@@ -5278,6 +5282,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
           intent,
           select: (value) => docsSel.set(view, value),
           selection: docsSel.get(view),
+          spent: docsSel.spent,
           snapshot: docsSnapshot(cell.rows?.docs)
         } : null
       })),
