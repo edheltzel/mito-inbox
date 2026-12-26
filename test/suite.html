@@ -1559,10 +1559,16 @@ const S = {
     return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
   },
   async C06() {
-    const edMod = (await import("./out/ed/mito-home.mjs").catch(() => ({}))).default;
-    if (!edMod) return { ok: false, detail: "test/out/ed/mito-home.mjs missing: run sh test/setup.sh" };
+    const source = await fetch("./out/ed/mito-home.mjs").then((r) => r.text(), () => "");
+    const marker = '"@@MITO_ED_ADDONS@@"';
+    if (!source.includes(marker)) return { ok: false, detail: "test/out/ed/mito-home.mjs missing or has no marker: run sh test/setup.sh" };
+    const baked = async (names) => {
+      const url = URL.createObjectURL(new Blob([names === null ? source : source.replace(marker, JSON.stringify(names))], { type: "text/javascript" }));
+      return (await import(url)).default({ h, hooks: appHooks, icon, tokens: T });
+    };
     const publicHome = Home;
-    const seen = async (vars) => {
+    const seen = async (Mod, vars) => {
+      Home = Mod;
       boot({ vars, lanes: [lane({ tabId: "AD", label: "Add-on run", checkout: "/r/App", phase: "running" })] });
       await wait();
       await click(".nav", "Settings");
@@ -1570,26 +1576,27 @@ const S = {
     };
     const section = (text) => (text.match(/Add-ons[^]*?(?=What a reply sends|Never put)/) || [""])[0];
     const hasLine = (text) => /Add-ons|install\.mjs/.test(text);
-    const out = {};
-    const values = [undefined, {}, { ED_ADDONS: "" }, { ED_ADDONS: "public" }, { ED_ADDONS: "none" }, { ED_ADDONS: "todo,docs" }, { ED_ADDONS: " todo , docs " }, { ED_ADDONS: "todo,bogus" }, { ED_ADDONS: "docs,docs,todo" }, { ED_ADDONS: "todo,<b>x</b>" }, { ED_ADDONS: "bogus" }];
-    for (const [name, Mod] of [["public", publicHome], ["ed", edMod({ h, hooks: appHooks, icon, tokens: T })]]) {
-      Home = Mod;
-      out[name] = [];
-      for (const v of values) out[name].push(await seen(v));
-    }
-    Home = publicHome;
     const command = /node scripts\/install\.mjs --ed --with /;
-    const on = (i) => section(out.ed[i]);
+    const asked = { ED_ADDONS: "docs" };
+    const out = {
+      publicPlain: await seen(publicHome, undefined),
+      publicAsked: await seen(publicHome, asked),
+      unbaked: await seen(await baked(null), asked),
+      none: section(await seen(await baked("none"), {})),
+      list: section(await seen(await baked("todo,docs"), {})),
+      all: section(await seen(await baked("todo,docs,muse"), {})),
+      override: section(await seen(await baked("todo"), asked)),
+      markup: section(await seen(await baked("<b>x</b>,todo"), {})),
+    };
+    Home = publicHome;
     const checks = {
-      publicNever: out.public.every((t) => !hasLine(t)),
-      edQuiet: [0, 1, 2, 3].every((i) => !hasLine(out.ed[i])),
-      none: /Add-ons on: none/.test(on(4)) && command.test(on(4)),
-      list: /Add-ons on: todo, docs(?!,)/.test(on(5)) && command.test(on(5)),
-      trimmed: /Add-ons on: todo, docs(?!,)/.test(on(6)),
-      known: /Add-ons on: todo(?!,)/.test(on(7)) && !/bogus/.test(on(7)),
-      deduped: /Add-ons on: todo, docs(?!,)/.test(on(8)),
-      markup: !/<b>/.test(on(9)) && /Add-ons on: todo(?!,)/.test(on(9)),
-      unknownOnly: /Add-ons on: none/.test(on(10)) && !/bogus/.test(on(10)),
+      publicNever: !hasLine(out.publicPlain) && !hasLine(out.publicAsked),
+      unbakedQuiet: !hasLine(out.unbaked),
+      none: /Add-ons on: none/.test(out.none) && command.test(out.none),
+      list: /Add-ons on: todo, docs(?!,)/.test(out.list) && command.test(out.list),
+      all: /Add-ons on: todo, docs, muse/.test(out.all),
+      overrideIgnored: /Add-ons on: ([a-z, ]*?)Change/.exec(out.override)?.[1] === "todo",
+      markup: !/<b>/.test(out.markup) && /Add-ons on: todo(?!,)/.test(out.markup),
     };
     return { ok: Object.values(checks).every(Boolean), detail: JSON.stringify(checks) };
   },

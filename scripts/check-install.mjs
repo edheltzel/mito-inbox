@@ -1,11 +1,13 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -39,6 +41,7 @@ const failsIn = (dir, ...flags) => {
 };
 const fails = (...flags) => failsIn(tmp("bad"), ...flags);
 const read = (dir, file) => readFileSync(join(dir, file), "utf8");
+const baked = (dir) => read(dir, "mito-home.mjs").match(/INSTALLED = "([^"]*)"/)?.[1];
 const manifestOf = (dir) => JSON.parse(read(dir, "mito-home.json"));
 const ids = (m) => (m.pulses || []).map((p) => p.id);
 const VARS = ["BOARD_NOTES", "RECEIPTS", "RULES"];
@@ -117,7 +120,7 @@ const startHost = async (dir) => {
   const port = await freePort();
   let child = null;
   const launched = [];
-  observed(loader, join(dir, "mito-home.mjs"));
+  observed(loader, join(dir, "mito-home.mjs"), join(dir, "mito-home.json"));
   if (manifest.helper) {
     const [command, ...rest] = manifest.helper.run.split(" ");
     launched.push(manifest.helper.run);
@@ -277,10 +280,12 @@ await quiet("--mito-mode", mito);
 const ed = tmp("ed");
 install(ed, "--ed");
 await quiet("--ed", ed);
+expect("--ed: the installed bundle names no add-ons", baked(ed) === "none");
 expect(
-  "--ed: Ed variable lists no add-ons",
-  manifestOf(ed).vars.ED_ADDONS?.default === "none",
+  "--ed: no add-on variable a user could override",
+  !("ED_ADDONS" in manifestOf(ed).vars),
 );
+expect("default: the bundle is the public bundle", baked(plain) === undefined);
 expect(
   "--ed: same defaults as default",
   VARS.every((k) => manifestOf(ed).vars[k].default === "off"),
@@ -294,6 +299,26 @@ expect(
   "--mito-mode: show_failures not set",
   !("show_failures" in manifestOf(mito).state),
 );
+
+for (const [label, dir] of [
+  ["default", plain],
+  ["--ed", ed],
+]) {
+  const control = tmp("render-control");
+  const text = read(dir, "mito-home.mjs");
+  const mutated = text.replace(
+    /(function Home\([^)]*\) \{)/,
+    '$1\nBun.file(process.env.MITO_FIXTURE + "/plan.md").text();\n',
+  );
+  expect(label + ": render control has a Home to mutate", mutated !== text);
+  writeFileSync(join(control, "mito-home.mjs"), mutated);
+  copyFileSync(join(dir, "mito-home.json"), join(control, "mito-home.json"));
+  reset();
+  observed(loader, join(control, "mito-home.mjs"), join(control, "mito-home.json"));
+  const seen = counters();
+  expect(label + ": a read inside render is caught", seen.opens >= 1 && seen.osRead);
+  reset();
+}
 
 for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
   const dir = tmp("with");
@@ -329,7 +354,8 @@ for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
     label + ": public pulses kept",
     JSON.stringify(m.pulses.slice(0, 3)) === JSON.stringify(publicPulses),
   );
-  expect(label + ": Ed variable lists the names", m.vars.ED_ADDONS?.default === set);
+  expect(label + ": the installed bundle names the add-ons", baked(dir) === set);
+  expect(label + ": no add-on variable a user could override", !("ED_ADDONS" in m.vars));
   expect(label + ": show_failures on", m.state.show_failures === true);
 }
 {
@@ -412,24 +438,21 @@ expect(
       !read(dir, "mito-home.mjs").includes("POISON"),
   );
 }
-for (const crafted of [
-  "victim.txt",
-  "../victim.txt",
-  "mito-home.json",
-  "/tmp/mito-victim.txt",
-]) {
+for (const crafted of ["victim.txt", "../victim.txt", "mito-home.json", "ABSOLUTE"]) {
   const stage = tmp("crafted");
   await stageEd(stage);
+  const base = tmp("crafted-base");
+  const dir = join(base, "dest");
+  mkdirSync(dir);
+  const victims = [join(dir, "victim.txt"), join(base, "victim.txt")];
+  for (const victim of victims) writeFileSync(victim, "precious\n");
   const preset = JSON.parse(read(stage, "manifest.json"));
-  preset.helper.file = crafted;
+  preset.helper.file = crafted === "ABSOLUTE" ? victims[1] : crafted;
   writeFileSync(join(stage, "manifest.json"), JSON.stringify(preset));
-  const dir = tmp("crafted-dest");
-  writeFileSync(join(dir, "victim.txt"), "precious\n");
-  writeFileSync("/tmp/mito-victim.txt", "precious\n");
   for (const flags of [["--ed"], ["--ed", "--with", "todo"]]) {
     runInstall(["--dir", dir, ...flags], { edSource: stage });
     const ok =
-      read(dir, "victim.txt") === "precious\n" &&
+      victims.every((victim) => readFileSync(victim, "utf8") === "precious\n") &&
       JSON.parse(read(dir, "mito-home.json")).name === "Mito Inbox";
     expect(
       "crafted helper.file " +
@@ -437,10 +460,33 @@ for (const crafted of [
         " " +
         flags.join(" ") +
         ": nothing else deleted or overwritten",
-      ok && read("/tmp", "mito-victim.txt") === "precious\n",
+      ok,
     );
   }
-  rmSync("/tmp/mito-victim.txt", { force: true });
+}
+for (const flags of [
+  ["--ed", "--with", "todo", "bogus"],
+  ["--with", "todo", "--with=docs"],
+  ["--with=docs"],
+  ["--ed=true"],
+  ["--bogus"],
+  ["extra"],
+  ["--ed", "--dir"],
+  ["--mito-mode", "--mito-mode=on"],
+]) {
+  const dir = tmp("args");
+  let stopped = false;
+  try {
+    runInstall([...(flags.includes("--dir") ? [] : ["--dir", dir]), ...flags], {
+      edSource: edFrom,
+    });
+  } catch {
+    stopped = true;
+  }
+  expect(
+    flags.join(" ") + ": stops with nothing written",
+    stopped && readdirSync(dir).length === 0,
+  );
 }
 const snapshot = (dir) =>
   readdirSync(dir)
@@ -481,6 +527,109 @@ const snapshot = (dir) =>
   );
 }
 
+const faulty = (failAt) => {
+  let n = 0;
+  const wrap =
+    (real) =>
+    (...args) => {
+      n++;
+      if (n === failAt)
+        throw Object.assign(new Error("injected failure " + n), { code: "EISDIR" });
+      return real(...args);
+    };
+  const io = {
+    writeFileSync: wrap(writeFileSync),
+    renameSync: wrap(renameSync),
+    copyFileSync: wrap(copyFileSync),
+    mkdirSync: wrap(mkdirSync),
+    mkdtempSync: wrap(mkdtempSync),
+    rmSync: (path, ...rest) =>
+      String(path).endsWith("mito-inbox-helper.mjs")
+        ? wrap(rmSync)(path, ...rest)
+        : rmSync(path, ...rest),
+  };
+  return { io, count: () => n };
+};
+const prepared = (prior) => {
+  const base = tmp("rollback");
+  const dest = join(base, "dest");
+  mkdirSync(dest);
+  if (prior) install(dest, ...prior);
+  return { base, dest };
+};
+for (const [name, prior, flags] of [
+  ["overwrite every file", ["--ed", "--with", "todo,docs"], ["--ed", "--with", "todo"]],
+  ["remove the helper (--ed)", ["--ed", "--with", "todo"], ["--ed"]],
+  ["remove the helper (default)", ["--ed", "--with", "todo"], []],
+  ["a fresh folder", null, ["--ed", "--with", "todo"]],
+]) {
+  const counting = faulty(Infinity);
+  const first = prepared(prior);
+  runInstall(["--dir", first.dest, ...flags], { edSource: edFrom, fs: counting.io });
+  const total = counting.count();
+  const bad = [];
+  for (let at = 1; at <= total; at++) {
+    const { base, dest } = prepared(prior);
+    const before = snapshot(dest);
+    const fault = faulty(at);
+    let threw = false;
+    try {
+      runInstall(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
+    } catch (error) {
+      threw = /injected failure/.test(error.message);
+    }
+    if (!threw || snapshot(dest) !== before || readdirSync(base).join() !== "dest")
+      bad.push(at);
+  }
+  expect(
+    "a failure injected at each of " +
+      total +
+      " steps leaves the folder unchanged (" +
+      name +
+      ")",
+    total > 0 && bad.length === 0,
+  );
+  if (bad.length) console.log("     failed at steps " + bad.join(","));
+}
+{
+  const { base, dest } = prepared(["--ed", "--with", "todo,docs"]);
+  const before = snapshot(dest);
+  const fault = faulty(Infinity);
+  const first = faulty(Infinity);
+  let renames = 0;
+  const io = {
+    ...first.io,
+    renameSync: (from, to) => {
+      if (++renames === 1)
+        throw Object.assign(new Error("injected failure rename"), { code: "EISDIR" });
+      return renameSync(from, to);
+    },
+    rmSync: (path, ...rest) => {
+      if (String(path).includes("mito-home.mjs.tmp-"))
+        throw Object.assign(new Error("injected rm failure"), { code: "EBUSY" });
+      return rmSync(path, ...rest);
+    },
+  };
+  let message = "";
+  try {
+    runInstall(["--dir", dest, "--ed", "--with", "todo"], { edSource: edFrom, fs: io });
+  } catch (error) {
+    message = error.message;
+  }
+  const leftovers = readdirSync(dest).filter((name) => name.includes(".tmp-"));
+  expect(
+    "a failing cleanup step reports the original error",
+    /injected failure rename/.test(message),
+  );
+  expect(
+    "a failing cleanup step does not stop the other cleanups",
+    leftovers.length === 1 &&
+      leftovers[0].startsWith("mito-home.mjs.tmp-") &&
+      readdirSync(base).join() === "dest",
+  );
+  rmSync(join(dest, leftovers[0]), { force: true });
+  expect("and the installed files are restored", snapshot(dest) === before);
+}
 {
   const dir = tmp("roundtrip");
   install(dir, "--ed", "--with", "todo,docs,muse");

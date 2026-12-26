@@ -1,31 +1,56 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const KNOWN = ["todo", "docs", "muse"];
 const HELPER_FILE = "mito-inbox-helper.mjs";
+const PLACEHOLDER = '"@@MITO_ED_ADDONS@@"';
+const FLAGS = new Set(["--ed", "--mito-mode"]);
+const VALUED = new Set(["--dir", "--with"]);
 
-export function install(args, { edSource = "dist/ed" } = {}) {
-  const flag = (name) => args.includes(name);
-  const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+function parse(args) {
+  const found = new Map();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const take = VALUED.has(arg);
+    if (!take && !FLAGS.has(arg)) throw new Error("unknown argument '" + arg + "'");
+    if (found.has(arg)) throw new Error(arg + " is given once");
+    if (take) {
+      const next = args[++i];
+      if (next === undefined || next.startsWith("--"))
+        throw new Error(arg + " needs a value");
+      found.set(arg, next);
+    } else found.set(arg, true);
+  }
+  return found;
+}
+
+export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {}) {
+  const io = {
+    copyFileSync,
+    mkdirSync,
+    mkdtempSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+    ...overrides,
+  };
   const stop = (message) => {
     throw new Error(message);
   };
 
-  const withIndex = args.indexOf("--with");
-  if (withIndex !== args.lastIndexOf("--with"))
-    stop("--with is given once: --with todo,docs");
-  const withValue = withIndex === -1 ? null : args[withIndex + 1];
-  if (withIndex !== -1 && (withValue === undefined || withValue.startsWith("--")))
-    stop("--with needs add-on names: " + KNOWN.join(", "));
-  const ed = flag("--ed") || withValue !== null;
+  const given = parse(args);
+  const withValue = given.has("--with") ? given.get("--with") : null;
+  const ed = given.has("--ed") || withValue !== null;
   const names = withValue === null ? [] : withValue.split(",");
   for (const name of names)
     if (!KNOWN.includes(name))
@@ -35,7 +60,7 @@ export function install(args, { edSource = "dist/ed" } = {}) {
   if (names.includes("muse") && !names.includes("docs"))
     stop("add-on 'muse' needs 'docs': use --with docs,muse");
 
-  const dir = value("--dir") || join(homedir(), ".empryo", "morphs");
+  const dir = given.get("--dir") || join(homedir(), ".empryo", "morphs");
   const source = ed ? edSource : ".";
   const required = [
     "mito-home.mjs",
@@ -47,20 +72,18 @@ export function install(args, { edSource = "dist/ed" } = {}) {
       stop(join(source, file) + " is missing: run npm run build");
 
   const manifest = JSON.parse(readFileSync("mito-home.json", "utf8"));
-  if (flag("--mito-mode"))
+  if (given.has("--mito-mode"))
     for (const name of ["BOARD_NOTES", "RECEIPTS", "RULES"])
       manifest.vars[name].default = "on";
 
-  const preset = ed
-    ? JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"))
-    : null;
-  if (preset) {
+  let bundle = readFileSync(join(source, "mito-home.mjs"));
+  if (ed) {
+    const preset = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"));
+    const text = bundle.toString("utf8");
+    if (text.split(PLACEHOLDER).length !== 2)
+      stop("the Ed bundle has no add-on marker: run npm run build");
+    bundle = text.replace(PLACEHOLDER, JSON.stringify(names.join(",") || "none"));
     manifest.state.show_failures ??= true;
-    manifest.vars[preset.var.name] = {
-      label: preset.var.label,
-      hint: preset.var.hint,
-      default: names.length ? names.join(",") : "none",
-    };
     if (names.length) {
       manifest.helper = {
         run: [preset.helper.runner, HELPER_FILE, ...names].join(" "),
@@ -72,30 +95,64 @@ export function install(args, { edSource = "dist/ed" } = {}) {
   }
 
   const files = [
-    ["mito-home.mjs", readFileSync(join(source, "mito-home.mjs"))],
+    ["mito-home.mjs", bundle],
     ...(names.length ? [[HELPER_FILE, readFileSync(join(source, HELPER_FILE))]] : []),
     ["mito-home.json", JSON.stringify(manifest, null, 2) + "\n"],
   ];
+  const removed = names.length ? [] : [HELPER_FILE];
+  const touched = [...files.map(([name]) => name), ...removed];
 
-  mkdirSync(dir, { recursive: true });
-  const staged = files.map(([name, data]) => [
-    join(dir, name),
-    join(dir, name + ".tmp-" + process.pid),
+  io.mkdirSync(dir, { recursive: true });
+  const marker = ".tmp-" + process.pid;
+  const staged = files.map(([name, data]) => ({
+    name,
     data,
-  ]);
+    temp: join(dir, name + marker),
+  }));
+  const before = new Set();
+  const changed = new Set();
+  let vault;
   try {
-    for (const [, temp, data] of staged) writeFileSync(temp, data);
+    vault = io.mkdtempSync(join(dirname(dir), ".mito-install-"));
+    for (const name of touched)
+      if (existsSync(join(dir, name))) {
+        io.copyFileSync(join(dir, name), join(vault, name));
+        before.add(name);
+      }
+    for (const { data, temp } of staged) io.writeFileSync(temp, data);
+    for (const { name, temp } of staged) {
+      changed.add(name);
+      io.renameSync(temp, join(dir, name));
+    }
+    for (const name of removed) {
+      changed.add(name);
+      io.rmSync(join(dir, name), { force: true });
+    }
   } catch (error) {
-    for (const [, temp] of staged) rmSync(temp, { force: true });
+    for (const name of changed) {
+      try {
+        if (before.has(name)) io.copyFileSync(join(vault, name), join(dir, name));
+        else io.rmSync(join(dir, name), { force: true });
+      } catch {}
+    }
     throw error;
+  } finally {
+    for (const { temp } of staged) {
+      try {
+        io.rmSync(temp, { force: true });
+      } catch {}
+    }
+    if (vault) {
+      try {
+        io.rmSync(vault, { recursive: true, force: true });
+      } catch {}
+    }
   }
-  for (const [target, temp] of staged) renameSync(temp, target);
-  if (!names.length) rmSync(join(dir, HELPER_FILE), { force: true });
 
   return (
     "installed to " +
     dir +
-    (flag("--mito-mode") ? " with Mito mode on" : "") +
+    (given.has("--mito-mode") ? " with Mito mode on" : "") +
     (ed ? " with Ed add-ons: " + (names.join(",") || "none") : "")
   );
 }

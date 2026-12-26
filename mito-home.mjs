@@ -58,7 +58,7 @@ function configFrom(vars) {
     boardNotes: on("BOARD_NOTES"),
     receipts: on("RECEIPTS"),
     rules: on("RULES"),
-    addons: addonsFrom(v),
+    addons: addonsFrom(),
     provided: true
   };
 }

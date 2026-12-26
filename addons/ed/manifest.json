@@ -4,11 +4,6 @@
     "port": 48792,
     "hint": "Reads the add-ons named at install on this Mac."
   },
-  "var": {
-    "name": "ED_ADDONS",
-    "label": "Ed add-ons",
-    "hint": "Add-ons this install runs. Change them by installing again: npm run install:morph -- --ed --with todo,docs,muse"
-  },
   "addons": {
     "todo": {
       "pulses": [

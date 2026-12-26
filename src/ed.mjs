@@ -1,9 +1,10 @@
 const ADDONS = ["todo", "docs", "muse"];
 
-export function addonsFrom(vars) {
-  const text = String(vars.ED_ADDONS ?? "").trim();
-  if (!text || text === "public") return null;
-  const names = text.split(",").map((name) => name.trim());
+const INSTALLED = "@@MITO_ED_ADDONS@@";
+
+export function addonsFrom() {
+  if (INSTALLED.startsWith("@@")) return null;
+  const names = INSTALLED.split(",");
   return ADDONS.filter((name) => names.includes(name));
 }
 
