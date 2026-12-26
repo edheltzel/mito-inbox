@@ -170,8 +170,11 @@ export default ({ h, hooks, icon, tokens }) =>
       if (selected?.receipt)
         panel.current?.querySelector(".reader>header button")?.focus();
     }, [selected?.receipt]);
-    const [todoNote, setTodoNote] = hooks.useState("");
+    const [todoMissing, setTodoMissing] = hooks.useState("");
     const readerFocus = hooks.useRef(false);
+    hooks.useEffect(() => {
+      if ((cell.state.view || "inbox") !== "todos") setTodoMissing("");
+    }, [cell.state.view]);
     hooks.useEffect(() => {
       if (!readerFocus.current || (cell.state.view || "inbox") !== "inbox") return;
       const reader = panel.current?.querySelector(".reader");
@@ -1875,6 +1878,8 @@ export default ({ h, hooks, icon, tokens }) =>
     }
     const reading = !!(selected || compose);
     const view = cell.state.view || "inbox";
+    const rowFor = (id) =>
+      allConvos.flatMap((t) => t.messages).find((m) => m.id === id && !m.receipt);
     return h(
       "div",
       { "data-mito-home": "", "data-view": view },
@@ -1891,14 +1896,15 @@ export default ({ h, hooks, icon, tokens }) =>
             icon,
             error: lanes.error,
             lanes: lanes.data?.lanes,
-            note: todoNote,
+            note:
+              todoMissing && !rowFor(todoMissing)
+                ? "This lane has no thread in the Inbox."
+                : "",
             retry: () => refresh.current(),
             open: (id) => {
-              const row = allConvos
-                .flatMap((t) => t.messages)
-                .find((m) => m.id === id && !m.receipt);
-              if (!row) return setTodoNote("This lane has no thread in the Inbox.");
-              setTodoNote("");
+              const row = rowFor(id);
+              if (!row) return setTodoMissing(id);
+              setTodoMissing("");
               readerFocus.current = true;
               show(row);
               setState({ set: { view: "inbox" } });
