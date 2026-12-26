@@ -6,13 +6,23 @@ const vars = Object.fromEntries(
   Object.entries(manifest.vars).map(([name, spec]) => [name, spec.default]),
 );
 const noop = () => null;
-const hooks = {
+const effects = [];
+const stubs = {
   useState: (value) => [typeof value === "function" ? value() : value, noop],
-  useEffect: noop,
+  useReducer: (_, value) => [value, noop],
   useRef: (value) => ({ current: value }),
   useMemo: (make) => make(),
   useCallback: (fn) => fn,
+  useEffect: (fn) => effects.push(fn),
+  useLayoutEffect: (fn) => effects.push(fn),
 };
+const hooks = new Proxy(stubs, {
+  get(target, name) {
+    if (!(name in target))
+      throw new Error("the loader has no stub for hooks." + String(name));
+    return target[name];
+  },
+});
 const make = (await import(bundlePath)).default;
 const Home = make({
   h: (tag, props, ...children) => ({ tag, props, children }),
@@ -20,7 +30,7 @@ const Home = make({
   icon: noop,
   tokens: {},
 });
-Home({
+const props = {
   host: {
     engine: { read: async () => ({}) },
     useContext: () => ({ workspace: "/r/App" }),
@@ -33,4 +43,14 @@ Home({
   cell: { state: { ...manifest.state }, vars, rows: { tabs: [], sessions: [] } },
   setState: async () => true,
   open: noop,
-});
+};
+Home(props);
+const cleanups = [];
+const mounted = effects.splice(0);
+for (const effect of mounted) {
+  const cleanup = effect();
+  if (typeof cleanup === "function") cleanups.push(cleanup);
+}
+for (const cleanup of cleanups) cleanup();
+console.log("effects run: " + mounted.length + ", cleanups run: " + cleanups.length);
+process.exit(0);

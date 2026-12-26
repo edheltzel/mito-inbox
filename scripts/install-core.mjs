@@ -6,8 +6,10 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  rmdirSync,
   writeFileSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -26,7 +28,7 @@ function parse(args) {
     if (found.has(arg)) throw new Error(arg + " is given once");
     if (take) {
       const next = args[++i];
-      if (next === undefined || next.startsWith("--"))
+      if (next === undefined || next.startsWith("--") || next.trim() === "")
         throw new Error(arg + " needs a value");
       found.set(arg, next);
     } else found.set(arg, true);
@@ -41,6 +43,7 @@ export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {})
     mkdtempSync,
     renameSync,
     rmSync,
+    rmdirSync,
     writeFileSync,
     ...overrides,
   };
@@ -102,24 +105,35 @@ export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {})
   const removed = names.length ? [] : [HELPER_FILE];
   const touched = [...files.map(([name]) => name), ...removed];
 
-  io.mkdirSync(dir, { recursive: true });
-  const marker = ".tmp-" + process.pid;
+  const madeDir = !existsSync(dir);
+  const token = () => (io.token ? io.token() : randomBytes(6).toString("hex"));
   const staged = files.map(([name, data]) => ({
     name,
     data,
-    temp: join(dir, name + marker),
+    temp: join(dir, "." + name + "." + token() + ".tmp"),
+    created: false,
   }));
   const before = new Set();
   const changed = new Set();
   let vault;
+  let failure = null;
   try {
+    io.mkdirSync(dir, { recursive: true });
     vault = io.mkdtempSync(join(dirname(dir), ".mito-install-"));
     for (const name of touched)
       if (existsSync(join(dir, name))) {
         io.copyFileSync(join(dir, name), join(vault, name));
         before.add(name);
       }
-    for (const { data, temp } of staged) io.writeFileSync(temp, data);
+    for (const item of staged) {
+      try {
+        io.writeFileSync(item.temp, item.data, { flag: "wx" });
+        item.created = true;
+      } catch (error) {
+        item.created = error.code !== "EEXIST";
+        throw error;
+      }
+    }
     for (const { name, temp } of staged) {
       changed.add(name);
       io.renameSync(temp, join(dir, name));
@@ -129,30 +143,62 @@ export function install(args, { edSource = "dist/ed", fs: overrides = {} } = {})
       io.rmSync(join(dir, name), { force: true });
     }
   } catch (error) {
+    failure = error;
+  }
+
+  const rollbackErrors = [];
+  const notes = [];
+  if (failure)
     for (const name of changed) {
       try {
         if (before.has(name)) io.copyFileSync(join(vault, name), join(dir, name));
         else io.rmSync(join(dir, name), { force: true });
-      } catch {}
+      } catch (error) {
+        rollbackErrors.push(name + ": " + error.message);
+      }
     }
-    throw error;
-  } finally {
-    for (const { temp } of staged) {
-      try {
-        io.rmSync(temp, { force: true });
-      } catch {}
+  for (const { temp, created } of staged) {
+    if (!created) continue;
+    try {
+      io.rmSync(temp, { force: true });
+    } catch (error) {
+      notes.push("could not remove " + temp + ": " + error.message);
     }
-    if (vault) {
-      try {
-        io.rmSync(vault, { recursive: true, force: true });
-      } catch {}
+  }
+  const keepVault = failure && rollbackErrors.length > 0;
+  if (vault && !keepVault) {
+    try {
+      io.rmSync(vault, { recursive: true, force: true });
+    } catch (error) {
+      notes.push("could not remove the backup folder " + vault + ": " + error.message);
     }
+  }
+  if (failure && madeDir && !keepVault) {
+    try {
+      io.rmdirSync(dir);
+    } catch (error) {
+      if (error.code !== "ENOENT")
+        notes.push("could not remove " + dir + ": " + error.message);
+    }
+  }
+  if (failure) {
+    const lines = [failure.message];
+    if (rollbackErrors.length)
+      lines.push(
+        "rollback failed (" +
+          rollbackErrors.join("; ") +
+          "); the original files are kept in " +
+          vault,
+      );
+    lines.push(...notes);
+    throw new Error(lines.join("; "), { cause: failure });
   }
 
   return (
     "installed to " +
     dir +
     (given.has("--mito-mode") ? " with Mito mode on" : "") +
-    (ed ? " with Ed add-ons: " + (names.join(",") || "none") : "")
+    (ed ? " with Ed add-ons: " + (names.join(",") || "none") : "") +
+    notes.map((note) => "\n" + note).join("")
   );
 }

@@ -48,7 +48,7 @@ function configFrom(vars) {
       boardNotes: true,
       receipts: true,
       rules: true,
-      addons: null,
+      addons: addonsFrom(),
       provided: false
     };
   const v = vars;

@@ -1586,6 +1586,8 @@ const S = {
       list: section(await seen(await baked("todo,docs"), {})),
       all: section(await seen(await baked("todo,docs,muse"), {})),
       override: section(await seen(await baked("todo"), asked)),
+      legacy: section(await seen(await baked("todo"), null)),
+      legacyUndefined: section(await seen(await baked("todo,docs"), undefined)),
       markup: section(await seen(await baked("<b>x</b>,todo"), {})),
     };
     Home = publicHome;
@@ -1596,6 +1598,8 @@ const S = {
       list: /Add-ons on: todo, docs(?!,)/.test(out.list) && command.test(out.list),
       all: /Add-ons on: todo, docs, muse/.test(out.all),
       overrideIgnored: /Add-ons on: ([a-z, ]*?)Change/.exec(out.override)?.[1] === "todo",
+      legacy: /Add-ons on: todo(?!,)/.test(out.legacy) && command.test(out.legacy),
+      legacyUndefined: /Add-ons on: todo, docs(?!,)/.test(out.legacyUndefined),
       markup: !/<b>/.test(out.markup) && /Add-ons on: todo(?!,)/.test(out.markup),
     };
     return { ok: Object.values(checks).every(Boolean), detail: JSON.stringify(checks) };

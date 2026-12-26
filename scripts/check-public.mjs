@@ -36,7 +36,9 @@ for (const text of strings(manifest)) {
     let host = "";
     try {
       host = new URL(url).hostname.replace(/\.$/, "");
-    } catch {}
+    } catch {
+      problems.push("public manifest has a URL that cannot be parsed: " + url);
+    }
     if (LOCAL.test(host)) problems.push("public manifest has a local URL " + url);
   }
 }

@@ -20,6 +20,8 @@ import { inputsOf } from "./bundle.mjs";
 import { install as runInstall } from "./install-core.mjs";
 import { stageEd } from "./stage-ed.mjs";
 
+process.env.HOME = mkdtempSync(join(tmpdir(), "mito-home-dir-"));
+
 let failed = false;
 const expect = (label, ok) => {
   console.log((ok ? "ok   " : "FAIL ") + label);
@@ -319,6 +321,38 @@ for (const [label, dir] of [
   expect(label + ": a read inside render is caught", seen.opens >= 1 && seen.osRead);
   reset();
 }
+for (const [label, dir] of [
+  ["default", plain],
+  ["--ed", ed],
+]) {
+  const control = tmp("effect-control");
+  const text = read(dir, "mito-home.mjs");
+  const mutated = text.replace(
+    /(hooks\.useEffect\(\(\) => \{)/,
+    '$1\nBun.file(process.env.MITO_FIXTURE + "/plan.md").text();\n',
+  );
+  expect(label + ": effect control has an effect to mutate", mutated !== text);
+  writeFileSync(join(control, "mito-home.mjs"), mutated);
+  copyFileSync(join(dir, "mito-home.json"), join(control, "mito-home.json"));
+  reset();
+  observed(loader, join(control, "mito-home.mjs"), join(control, "mito-home.json"));
+  const seen = counters();
+  expect(
+    label + ": a read inside a mount effect is caught",
+    seen.opens >= 1 && seen.osRead,
+  );
+  reset();
+  const out = observed(
+    loader,
+    join(dir, "mito-home.mjs"),
+    join(dir, "mito-home.json"),
+  ).toString();
+  expect(
+    label + ": the loader ran the mount effects and their cleanups",
+    /effects run: [1-9]/.test(out) && counters().opens === 0,
+  );
+  reset();
+}
 
 for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
   const dir = tmp("with");
@@ -523,17 +557,18 @@ const snapshot = (dir) =>
   }
   expect(
     "no temporary files are left behind",
-    readdirSync(dir).every((name) => !name.includes(".tmp-")),
+    readdirSync(dir).every((name) => !name.endsWith(".tmp")),
   );
 }
 
 const faulty = (failAt) => {
+  const at = new Set([].concat(failAt));
   let n = 0;
   const wrap =
     (real) =>
     (...args) => {
       n++;
-      if (n === failAt)
+      if (at.has(n))
         throw Object.assign(new Error("injected failure " + n), { code: "EISDIR" });
       return real(...args);
     };
@@ -549,6 +584,17 @@ const faulty = (failAt) => {
         : rmSync(path, ...rest),
   };
   return { io, count: () => n };
+};
+const vaultMatches = (beforeSnapshot, vault) => {
+  const original = new Map(
+    beforeSnapshot
+      .split("|")
+      .filter(Boolean)
+      .map((entry) => entry.split(/:(.*)/s).slice(0, 2)),
+  );
+  return readdirSync(vault).every(
+    (name) => original.get(name) === readFileSync(join(vault, name)).toString("base64"),
+  );
 };
 const prepared = (prior) => {
   const base = tmp("rollback");
@@ -605,7 +651,7 @@ for (const [name, prior, flags] of [
       return renameSync(from, to);
     },
     rmSync: (path, ...rest) => {
-      if (String(path).includes("mito-home.mjs.tmp-"))
+      if (/\.mito-home\.mjs\.[0-9a-f]+\.tmp$/.test(String(path)))
         throw Object.assign(new Error("injected rm failure"), { code: "EBUSY" });
       return rmSync(path, ...rest);
     },
@@ -616,7 +662,7 @@ for (const [name, prior, flags] of [
   } catch (error) {
     message = error.message;
   }
-  const leftovers = readdirSync(dest).filter((name) => name.includes(".tmp-"));
+  const leftovers = readdirSync(dest).filter((name) => name.endsWith(".tmp"));
   expect(
     "a failing cleanup step reports the original error",
     /injected failure rename/.test(message),
@@ -624,11 +670,116 @@ for (const [name, prior, flags] of [
   expect(
     "a failing cleanup step does not stop the other cleanups",
     leftovers.length === 1 &&
-      leftovers[0].startsWith("mito-home.mjs.tmp-") &&
+      leftovers[0].startsWith(".mito-home.mjs.") &&
       readdirSync(base).join() === "dest",
   );
   rmSync(join(dest, leftovers[0]), { force: true });
   expect("and the installed files are restored", snapshot(dest) === before);
+}
+{
+  const scenarios = [
+    ["overwrite every file", ["--ed", "--with", "todo,docs"], ["--ed", "--with", "todo"]],
+    ["remove the helper", ["--ed", "--with", "todo"], ["--ed"]],
+  ];
+  let exercised = 0;
+  const bad = [];
+  for (const [name, prior, flags] of scenarios) {
+    const counting = faulty(Infinity);
+    runInstall(["--dir", prepared(prior).dest, ...flags], {
+      edSource: edFrom,
+      fs: counting.io,
+    });
+    const total = counting.count();
+    for (let first = 1; first <= total; first++)
+      for (let gap = 1; gap <= 8; gap++) {
+        const { base, dest } = prepared(prior);
+        const before = snapshot(dest);
+        const fault = faulty([first, first + gap]);
+        let message = "";
+        try {
+          runInstall(["--dir", dest, ...flags], { edSource: edFrom, fs: fault.io });
+        } catch (error) {
+          message = error.message;
+        }
+        const kept = readdirSync(base).filter((entry) =>
+          entry.startsWith(".mito-install-"),
+        );
+        const identical = snapshot(dest) === before;
+        const named = kept.length === 1 && message.includes(join(base, kept[0]));
+        const vaultHolds = named && vaultMatches(before, join(base, kept[0]));
+        if (/rollback failed/.test(message)) exercised++;
+        if (
+          !message ||
+          !(identical
+            ? kept.length === 0 || named
+            : vaultHolds || (named && /rollback failed/.test(message)))
+        )
+          bad.push(name + " " + first + "+" + (first + gap));
+        else if (!identical && !(named && /rollback failed/.test(message)))
+          bad.push(name + " " + first + "+" + (first + gap) + " mixed install, no vault");
+      }
+  }
+  expect(
+    "a second failure during rollback keeps the backup vault and names it",
+    exercised > 0 && bad.length === 0,
+  );
+  if (bad.length) console.log("     problems: " + bad.slice(0, 6).join(" | "));
+}
+{
+  const { dest } = prepared(["--ed", "--with", "todo"]);
+  const pidTemp = join(dest, "mito-home.mjs.tmp-" + process.pid);
+  writeFileSync(pidTemp, "KEEP");
+  install(dest, "--ed", "--with", "todo,docs");
+  expect(
+    "an unrelated mito-home.mjs.tmp-<pid> file survives an install",
+    existsSync(pidTemp) && readFileSync(pidTemp, "utf8") === "KEEP",
+  );
+  const seeded = join(dest, ".mito-home.mjs.fixed.tmp");
+  writeFileSync(seeded, "KEEP");
+  const before = snapshot(dest);
+  let stopped = false;
+  try {
+    runInstall(["--dir", dest, "--ed", "--with", "todo"], {
+      edSource: edFrom,
+      fs: { token: () => "fixed" },
+    });
+  } catch {
+    stopped = true;
+  }
+  expect(
+    "a staging name that already exists is never overwritten or removed",
+    stopped && snapshot(dest) === before,
+  );
+}
+for (const empty of ["", "   "]) {
+  let stopped = false;
+  try {
+    runInstall(["--dir", empty, "--ed"], { edSource: edFrom });
+  } catch {
+    stopped = true;
+  }
+  expect("--dir " + JSON.stringify(empty) + " stops before writing", stopped);
+}
+{
+  const base = tmp("fresh-parent");
+  const dest = join(base, "not", "yet");
+  const fault = faulty(Infinity);
+  let seen = 0;
+  const io = {
+    ...fault.io,
+    renameSync: () => {
+      throw new Error("injected failure rename");
+    },
+  };
+  try {
+    runInstall(["--dir", dest, "--ed"], { edSource: edFrom, fs: io });
+  } catch {
+    seen++;
+  }
+  expect(
+    "a failed install into a new folder does not leave the folder it made",
+    seen === 1 && !existsSync(dest),
+  );
 }
 {
   const dir = tmp("roundtrip");
@@ -755,6 +906,10 @@ for (const url of [
 expect(
   "check-public allows a public https pulse URL",
   guard(withUrl("https://example.com/a"), ""),
+);
+expect(
+  "check-public fails on a URL it cannot parse",
+  !guard(withUrl("http://[::1/a"), ""),
 );
 for (const name of ["ED_ADDONS", "ed_addons", "Ed_Other"])
   expect(
