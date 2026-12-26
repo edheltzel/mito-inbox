@@ -973,3 +973,21 @@ test("U12-11: server startup and a GET never create a missing global list", asyn
     child.kill();
   }
 });
+
+test("U12-14: a dependency done in a surviving archive is found after a moved route is dropped", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 Task dep:old");
+  w.addGlobal("2026-12-01 Other dep:ghost");
+  const folder = w.project("Demo", ["x 2026-12-01 2026-11-01 holder +demo id:old"]);
+  w.lsa(w.home, ["x 2026-12-01 2026-11-01 archive id:old"]);
+  const steady = await read(w);
+  assert.equal(steady.items.find((i) => i.raw.includes("Task")).status, "ready");
+  const moved = await read(w, {
+    beforeLaunch: (x, verb) => {
+      if (x.folder === folder && verb === "lsa")
+        renameSync(join(folder, "todo.txt"), join(folder, "moved.txt"));
+    },
+  });
+  assert.ok(moved.routes[0].error);
+  assert.equal(moved.items.find((i) => i.raw.includes("Task")).status, "ready");
+});
