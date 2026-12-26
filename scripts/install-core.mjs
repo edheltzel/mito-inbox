@@ -207,6 +207,13 @@ export function install(
   let bundle = readFileSync(join(source, "mito-home.mjs"));
   if (ed) {
     const preset = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"));
+    const buildOf = (text) =>
+      String(text).match(/\/\/ mito-ed-build: ([0-9a-f]+)\s*$/)?.[1];
+    const builds = [buildOf(bundle.toString("utf8")), preset.build];
+    if (names.length)
+      builds.push(buildOf(readFileSync(join(source, HELPER_FILE), "utf8")));
+    if (!builds[0] || builds.some((id) => id !== builds[0]))
+      stop("the Ed files are not from the same build: run npm run build");
     const text = bundle.toString("utf8");
     if (text.split(PLACEHOLDER).length !== 2)
       stop("the Ed bundle has no add-on marker: run npm run build");

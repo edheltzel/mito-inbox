@@ -1332,8 +1332,9 @@ for (const name of ["dist", "test"]) {
       !info("mito-home.mjs").isSymbolicLink() &&
       info("manifest.json").isFile() &&
       info("manifest.json").nlink === 1 &&
-      read(outputs, "mito-home.mjs") ===
-        (await (await import("./bundle.mjs")).bundle({ ed: true })) &&
+      read(outputs, "mito-home.mjs").startsWith(
+        await (await import("./bundle.mjs")).bundle({ ed: true }),
+      ) &&
       JSON.parse(read(outputs, "manifest.json")).helper.runner === "bun",
   );
   expect(
@@ -1356,6 +1357,164 @@ for (const name of ["dist", "test"]) {
     existsSync(join(home, "b", "inbox", "mito-home.mjs")) &&
       tree(join(home, "a", "inbox")) === aBefore &&
       !existsSync(join(home, "a", "inbox", "mito-home.mjs")),
+  );
+}
+const deep = (root) => {
+  const out = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      const info = lstatSync(path);
+      out.push(
+        path.slice(root.length) +
+          (info.isDirectory() ? "/" : ":" + readFileSync(path).toString("base64")),
+      );
+      if (info.isDirectory()) walk(path);
+    }
+  };
+  walk(root);
+  return out.join("|");
+};
+{
+  const { replaceFiles } = await import("./replace-files.mjs");
+  const files = () => [
+    ["mito-home.mjs", "NEW BUNDLE"],
+    ["manifest.json", "NEW MANIFEST"],
+    ["mito-inbox-helper.mjs", "NEW HELPER"],
+  ];
+  const oldSet = () => {
+    const dir = tmp("replace-old");
+    writeFileSync(join(dir, "mito-home.mjs"), "OLD BUNDLE");
+    writeFileSync(join(dir, "manifest.json"), "OLD MANIFEST");
+    writeFileSync(join(dir, "mito-inbox-helper.mjs"), "OLD HELPER");
+    return dir;
+  };
+  const counting = faulty(Infinity);
+  replaceFiles(oldSet(), files(), counting.io);
+  const total = counting.count();
+  const bad = [];
+  for (let at = 1; at <= total; at++) {
+    const dir = oldSet();
+    const before = deep(dir);
+    let message = "";
+    try {
+      replaceFiles(dir, files(), faulty(at).io);
+    } catch (error) {
+      message = error.message;
+    }
+    if (!/injected failure/.test(message) || deep(dir) !== before) bad.push(at);
+  }
+  expect(
+    "a failure injected at each of " +
+      total +
+      " steps leaves the old output set byte-identical",
+    total > 0 && bad.length === 0,
+  );
+  if (bad.length) console.log("     failed at steps " + bad.join(","));
+  const blocked = oldSet();
+  rmSync(join(blocked, "manifest.json"));
+  mkdirSync(join(blocked, "manifest.json"));
+  writeFileSync(join(blocked, "manifest.json", "inside.txt"), "x");
+  const blockedBefore = deep(blocked);
+  let blockedMessage = "";
+  try {
+    replaceFiles(blocked, files());
+  } catch (error) {
+    blockedMessage = error.message;
+  }
+  expect(
+    "a folder where an output file belongs stops the staging and leaves the old set untouched",
+    blockedMessage !== "" && deep(blocked) === blockedBefore,
+  );
+  const double = oldSet();
+  const doubleBefore = deep(double);
+  let count = 0;
+  const failing = {
+    renameSync: (from, to) => {
+      count++;
+      if (count === 4 || count === 6) throw new Error("injected failure rename " + count);
+      return renameSync(from, to);
+    },
+  };
+  let doubleMessage = "";
+  try {
+    replaceFiles(double, files(), failing);
+  } catch (error) {
+    doubleMessage = error.message;
+  }
+  const scratchLeft = readdirSync(double).filter((n) => n.startsWith(".stage-"));
+  expect(
+    "when restoring also fails, the originals are kept in a named folder",
+    /restore failed/.test(doubleMessage) &&
+      scratchLeft.length === 1 &&
+      doubleMessage.includes(join(double, scratchLeft[0])) &&
+      doubleBefore !== deep(double),
+  );
+}
+{
+  const first = tmp("build-a");
+  const second = tmp("build-b");
+  await stageEd(first);
+  await new Promise((r) => setTimeout(r, 5));
+  writeFileSync(
+    join(first, "mito-inbox-helper.mjs"),
+    read(first, "mito-inbox-helper.mjs"),
+  );
+  await stageEd(second);
+  const marker = (file) =>
+    read(file[0], file[1]).match(/mito-ed-build: ([0-9a-f]+)/)?.[1];
+  expect(
+    "stageEd writes the same build id into the bundle, the manifest and the helper",
+    marker([first, "mito-home.mjs"]) &&
+      marker([first, "mito-home.mjs"]) === marker([first, "mito-inbox-helper.mjs"]) &&
+      marker([first, "mito-home.mjs"]) === JSON.parse(read(first, "manifest.json")).build,
+  );
+  const mixed = tmp("build-mixed");
+  for (const file of ["mito-home.mjs", "manifest.json"])
+    copyFileSync(join(first, file), join(mixed, file));
+  writeFileSync(
+    join(mixed, "mito-inbox-helper.mjs"),
+    read(second, "mito-inbox-helper.mjs").replace(
+      /mito-ed-build: [0-9a-f]+/,
+      "mito-ed-build: 0123456789abcdef",
+    ),
+  );
+  const target = tmp("mixed-target");
+  let message = "";
+  try {
+    run(["--dir", target, "--ed", "--with", "todo"], { edSource: mixed });
+  } catch (error) {
+    message = error.message;
+  }
+  expect(
+    "an install from a mixed set (bundle and manifest from one build, helper from another) is refused",
+    /same build/.test(message) && readdirSync(target).length === 0,
+  );
+  const mixedManifest = tmp("build-mixed2");
+  for (const file of ["mito-home.mjs", "mito-inbox-helper.mjs"])
+    copyFileSync(join(first, file), join(mixedManifest, file));
+  writeFileSync(
+    join(mixedManifest, "manifest.json"),
+    JSON.stringify({
+      ...JSON.parse(read(first, "manifest.json")),
+      build: "fedcba9876543210",
+    }),
+  );
+  let message2 = "";
+  try {
+    run(["--dir", tmp("mixed-target2"), "--ed"], { edSource: mixedManifest });
+  } catch (error) {
+    message2 = error.message;
+  }
+  expect(
+    "an install whose manifest is from another build is refused even with no add-ons",
+    /same build/.test(message2),
+  );
+  const whole = tmp("whole-target");
+  run(["--dir", whole, "--ed", "--with", "todo"], { edSource: first });
+  expect(
+    "a set from one build installs",
+    existsSync(join(whole, "mito-inbox-helper.mjs")),
   );
 }
 {
@@ -1546,8 +1705,9 @@ expect("check-public fails on the Ed build's inputs", !guard(pub, "", edInputs))
   expect(
     "test setup stages the current Ed bundle for C06",
     existsSync("test/out/ed/mito-home.mjs") &&
-      read("test/out/ed", "mito-home.mjs") ===
-        (await (await import("./bundle.mjs")).bundle({ ed: true })),
+      read("test/out/ed", "mito-home.mjs").startsWith(
+        await (await import("./bundle.mjs")).bundle({ ed: true }),
+      ),
   );
 }
 {
