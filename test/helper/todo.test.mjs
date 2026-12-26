@@ -991,3 +991,16 @@ test("U12-14: a dependency done in a surviving archive is found after a moved ro
   assert.ok(moved.routes[0].error);
   assert.equal(moved.items.find((i) => i.raw.includes("Task")).status, "ready");
 });
+
+test("read-only launch: readTodos and its per-list launches fail closed too", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Plain +demo"]);
+  const keep = process.env.MITO_TUXEDO_SANDBOX;
+  process.env.MITO_TUXEDO_SANDBOX = join(w.root, "no-such-sandbox");
+  try {
+    assert.deepEqual(await read(w), { error: "can't run tuxedo read-only" });
+    assert.equal(w.calls().length, 0);
+  } finally {
+    process.env.MITO_TUXEDO_SANDBOX = keep;
+  }
+});

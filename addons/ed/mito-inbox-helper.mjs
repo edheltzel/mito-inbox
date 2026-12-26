@@ -265,10 +265,12 @@ const POOL = 6;
 const CHANGED = "tuxedo output changed";
 
 function runList(tuxedo, dir, args, timeout) {
+  const launch = readOnly(tuxedo, args);
+  if (launch.error) return Promise.resolve({ error: launch.error });
   return new Promise((done) => {
     execFile(
-      tuxedo,
-      args,
+      launch.file,
+      launch.args,
       {
         cwd: dir,
         env: {
@@ -281,8 +283,9 @@ function runList(tuxedo, dir, args, timeout) {
         killSignal: "SIGKILL",
         maxBuffer: 32 * 1024 * 1024,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (!error) return done({ out: stdout });
+        if (sandboxRefused(error, stderr)) return done({ error: READ_ONLY_FAILED });
         if (error.code === "ENOENT") return done({ error: "tuxedo not found" });
         done({ error: error.killed ? "tuxedo timed out" : "tuxedo failed" });
       },
@@ -492,10 +495,12 @@ export async function readTodos({
 } = {}) {
   const bin = tuxedo || findTuxedo();
   if (!bin) return { error: "tuxedo not found" };
-  if (!look({ folder: home, strict: false }))
-    return { error: NO_GLOBAL, at: Number(now) };
+  const homeBefore = look({ folder: home, strict: false });
+  if (!homeBefore) return { error: NO_GLOBAL, at: Number(now) };
   const read = await readRoutes({ home, tuxedo: bin, timeout });
   if (read.error) return { error: read.error };
+  const homeAfter = look({ folder: home, strict: false });
+  if (!homeAfter || homeAfter.id !== homeBefore.id) return { error: MOVED };
   const globalRows = cleaned(read.rows);
   if (!globalRows) return { error: CHANGED };
 
@@ -506,8 +511,7 @@ export async function readTodos({
   const ctx = { homeId, timeout, hook: beforeLaunch, created: [], base: new Map() };
   const target = (route) => ({ folder: route.folder, file: route.file, strict: true });
   const homeTarget = { folder: home, strict: false };
-  const homeBase = look(homeTarget);
-  if (homeBase) ctx.base.set(home, homeBase.id);
+  ctx.base.set(home, homeBefore.id);
   const refused = new Map();
   for (const route of read.routes) {
     const gate = admit(target(route), homeId);
@@ -549,9 +553,12 @@ export async function readTodos({
     const all = await pool(lists, POOL, async (list) => {
       const got = await guarded(bin, list, "lsa", ctx);
       if (got.moved) return { moved: true };
+      if (got.error === READ_ONLY_FAILED) return { fatal: got.error };
       if (got.error) return null;
       return parseListAll(got.out) ?? { changed: true };
     });
+    const fatal = all.find((data) => data?.fatal);
+    if (fatal) return { error: fatal.fatal };
     if (all.some((data) => data?.changed)) return { error: CHANGED };
     if (all[0]?.moved) return { error: MOVED };
     const lost = new Set();
@@ -569,7 +576,7 @@ export async function readTodos({
     for (const data of all)
       for (const row of data?.done ? [...data.done, ...data.todo].filter(notRoute) : [])
         for (const id of rawTags(row.raw, "id"))
-          if (missing.includes(id) && !known.has(id) && row.done) known.set(id, true);
+          if (wanted.has(id) && !known.has(id) && row.done) known.set(id, true);
   }
 
   const today = dayOf(now, timeZone);
