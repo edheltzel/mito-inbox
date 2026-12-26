@@ -774,7 +774,9 @@
   position: static;
   opacity: 1;
 }
-.home .threads.picking .threadRow .mail {
+.home .threads.picking .threadRow .mail,
+.home .threadRow:hover .mail,
+.home .threadRow:focus-within .mail {
   padding-left: 20px;
 }
 .home .groupHead .heading {
