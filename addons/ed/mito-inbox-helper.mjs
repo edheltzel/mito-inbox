@@ -622,7 +622,11 @@ function allowedUrl(text) {
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*:)/.exec(text);
   if (!scheme || !ALLOWED.has(scheme[1].toLowerCase())) return false;
   const rest = text.slice(scheme[1].length);
-  if (HIERARCHICAL.has(scheme[1].toLowerCase()) ? !/^\/\/[^/\\?#]/.test(rest) : /^[/\\]/.test(rest))
+  if (
+    HIERARCHICAL.has(scheme[1].toLowerCase())
+      ? !/^\/\/[^/\\?#]/.test(rest)
+      : /^[/\\]/.test(rest)
+  )
     return false;
   try {
     new URL(text);
@@ -663,22 +667,22 @@ function fileValue(core, folders, homes, found) {
   return mark(found, showPath(path || "/", folders, homes));
 }
 
-function plainValue(core, folders, homes, found) {
+function plainValue(core, folders, homes, found, bare = false) {
   return core.replace(PATH_TOKEN, (whole, lead, path) => {
-    if (lead === "" && /^\/+$/.test(path)) return whole;
+    if (bare && lead === "" && /^\/+$/.test(path)) return whole;
     return lead + mark(found, showPath(path, folders, homes));
   });
 }
 
-function scrubCore(core, folders, homes, found) {
+function scrubCore(core, folders, homes, found, bare = true) {
   if (core.length > 1 && /^[+@]/.test(core))
     return core[0] + scrubCore(core.slice(1), folders, homes, found);
   if (allowedUrl(core)) return core;
   if (/^file:/i.test(core)) return fileValue(core, folders, homes, found);
   if (/^[A-Za-z]:[\\/]/.test(core)) return plainValue(core, folders, homes, found);
   const tag = /^([^\s:/\\]+):(.+)$/s.exec(core);
-  if (tag) return tag[1] + ":" + scrubCore(tag[2], folders, homes, found);
-  return plainValue(core, folders, homes, found);
+  if (tag) return tag[1] + ":" + scrubCore(tag[2], folders, homes, found, false);
+  return plainValue(core, folders, homes, found, bare);
 }
 
 function mapTokens(text, change) {
@@ -695,10 +699,11 @@ function mapTokens(text, change) {
     .join("");
 }
 
-const scrubText = (text, folders, homes, found) =>
-  mapTokens(text, (core) => scrubCore(core, folders, homes, found));
+const scrubText = (text, folders, homes, found, bare = true) =>
+  mapTokens(text, (core) => scrubCore(core, folders, homes, found, bare));
 
-const ABSOLUTE = /(?:^|[^A-Za-z0-9_.…~-])\/(?:Users|private|home|var|tmp|Volumes|etc|root|opt|usr)\//;
+const ABSOLUTE =
+  /(?:^|[^A-Za-z0-9_.…~-])\/(?:Users|private|home|var|tmp|Volumes|etc|root|opt|usr)\//;
 const DRIVE = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]|\\\\/;
 
 function decodings(text) {
@@ -718,13 +723,16 @@ function decodings(text) {
 const leaking = (text, homes) =>
   decodings(text).some(
     (v) =>
-      homes.some((h) => h.length > 1 && v.includes(h)) || ABSOLUTE.test(v) || DRIVE.test(v),
+      homes.some((h) => h.length > 1 && v.includes(h)) ||
+      ABSOLUTE.test(v) ||
+      DRIVE.test(v),
   );
 
 function guardText(text, homes, hit) {
   return mapTokens(text, (core) => {
     if (!leaking(core, homes)) return core;
-    if (allowedUrl(core) && !homes.some((h) => h.length > 1 && core.includes(h))) return core;
+    if (allowedUrl(core) && !homes.some((h) => h.length > 1 && core.includes(h)))
+      return core;
     hit.hit = true;
     const prefix = /^(?:[+@]|(?![A-Za-z]:[\\/])[^\s:/\\]+:)*/.exec(core)[0];
     const value = decodings(core.slice(prefix.length)).pop();
@@ -734,7 +742,8 @@ function guardText(text, homes, hit) {
 
 function wire(snapshot, homes) {
   const walk = (value, hit) => {
-    if (typeof value === "string") return guardText(scrubText(value, [], homes), homes, hit);
+    if (typeof value === "string")
+      return guardText(scrubText(value, [], homes), homes, hit);
     if (Array.isArray(value)) return value.map((v) => walk(v, hit));
     if (value && typeof value === "object")
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, hit)]));
@@ -872,11 +881,12 @@ async function readTodosPrivate({
       const id = rawTags(row.raw, "id")[0] ?? null;
       const privateNote = rawTags(row.raw, "note")[0] ?? null;
       const found = { outside: false };
-      const note = privateNote && scrubText(privateNote, folders, homes, found);
+      const note = privateNote && scrubText(privateNote, folders, homes, found, false);
       const scrub = (value) => scrubText(value, folders, homes);
+      const field = (value) => scrubText(value, folders, homes, undefined, false);
       const tagged = (key) => {
         const value = rawTags(row.raw, key)[0] ?? null;
-        return value && scrub(value);
+        return value && field(value);
       };
       const item = {
         key: (route ? rid : "home") + "#" + row.n,
@@ -887,13 +897,13 @@ async function readTodosPrivate({
         priority: row.priority,
         created: row.created,
         completed: row.completed,
-        projects: row.projects.map(scrub),
-        contexts: row.contexts.map(scrub),
+        projects: row.projects.map(field),
+        contexts: row.contexts.map(field),
         due: row.due,
         rec: row.rec,
         t: row.t,
-        id: id && scrub(id),
-        deps: rawTags(row.raw, "dep").map(scrub),
+        id: id && field(id),
+        deps: rawTags(row.raw, "dep").map(field),
         note,
         noteOutside: found.outside,
         noteKey: route && note && id && keyFor ? keyFor(id) : null,
