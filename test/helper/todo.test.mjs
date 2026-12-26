@@ -631,7 +631,7 @@ const get = (port, path, { method = "GET", headers = {}, host } = {}) =>
     req.end();
   });
 
-const boot = async (w, args) => {
+const boot = async (w, args, env = {}) => {
   const port = await freePort();
   const child = spawn(process.execPath, [HELPER, ...args], {
     env: {
@@ -639,6 +639,7 @@ const boot = async (w, args) => {
       HOME: w.home,
       PATH: w.bin + ":" + process.env.PATH,
       MITO_HELPER_PORT: String(port),
+      ...env,
     },
     stdio: "ignore",
   });
@@ -1266,4 +1267,49 @@ test("U12-20: the helper keeps folders private and still resolves notes", async 
     jumpFor({ data: shown }, snap.items[0].noteKey, "docs/plans/b.md").text,
     /^# b/,
   );
+});
+
+test("U12-20: a route id survives a helper restart, differs per folder, and the key stays private", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  w.project("Other", ["2026-12-01 Beta +other id:b"]);
+  const state = join(w.root, "state");
+  const ids = async () => {
+    const { port, child } = await boot(w, ["todo"], { MITO_HELPER_STATE: state });
+    try {
+      const res = await get(port, "/todo");
+      const snap = unpack(JSON.parse(res.body));
+      return { body: res.body, routes: Object.fromEntries(snap.routes.map((r) => [r.name, r.id])) };
+    } finally {
+      child.kill();
+      await new Promise((r) => child.once("exit", r));
+    }
+  };
+  const first = await ids();
+  const second = await ids();
+  assert.deepEqual(second.routes, first.routes);
+  assert.notEqual(first.routes.Demo, first.routes.Other);
+  const key = join(state, "route.key");
+  assert.equal(lstatSync(key).mode & 0o777, 0o600);
+  const secret = readFileSync(key, "utf8").trim();
+  assert.match(secret, /^[0-9a-f]{64}$/);
+  assert.ok(!first.body.includes(secret) && !second.body.includes(secret));
+  assert.ok(!readdirSync(w.home).includes(".local"));
+});
+
+test("U12-20: a different state folder gives different route ids, and a loose key file is not trusted", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  const idIn = async (stateDir) => (await read(w, { stateDir })).routes[0].id;
+  const one = await idIn(join(w.root, "s1"));
+  assert.equal(await idIn(join(w.root, "s1")), one);
+  assert.notEqual(await idIn(join(w.root, "s2")), one);
+  const loose = join(w.root, "s3");
+  mkdirSync(loose);
+  writeFileSync(join(loose, "route.key"), "a".repeat(64) + "\n", { mode: 0o644 });
+  chmodSync(join(loose, "route.key"), 0o644);
+  const a = await idIn(loose);
+  assert.notEqual(a, one);
+  assert.equal(readFileSync(join(loose, "route.key"), "utf8").trim(), "a".repeat(64));
+  assert.equal(folder.length > 0, true);
 });
