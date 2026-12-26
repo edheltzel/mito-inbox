@@ -467,36 +467,46 @@ const KEY_FILE = "route.key";
 const loose = randomBytes(32);
 const keys = new Map();
 
+const mineOnly = (st) =>
+  typeof process.getuid !== "function" || st.uid === process.getuid();
+
 function readKey(file) {
   const st = lstatSync(file);
-  if (!st.isFile() || (st.mode & 0o077) !== 0) return null;
+  if (!st.isFile() || !mineOnly(st) || (st.mode & 0o777) !== 0o600) return null;
   const text = readFileSync(file, "utf8").trim();
   return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : null;
 }
 
 function privateDir(dir) {
-  const st = statSync(dir);
-  const mine = typeof process.getuid === "function" ? st.uid === process.getuid() : true;
-  return st.isDirectory() && mine && (st.mode & 0o077) === 0;
+  const st = lstatSync(dir);
+  return st.isDirectory() && mineOnly(st) && (st.mode & 0o777) === 0o700;
 }
 
 function publishKey(dir, file) {
   const fresh = randomBytes(32);
   const tmp = join(dir, ".route-" + randomBytes(6).toString("hex") + ".tmp");
-  const fd = openSync(tmp, "wx", 0o600);
+  let fd = openSync(tmp, "wx", 0o600);
   try {
-    writeSync(fd, fresh.toString("hex") + "\n");
+    const bytes = Buffer.from(fresh.toString("hex") + "\n");
+    for (let done = 0; done < bytes.length;) {
+      const n = writeSync(fd, bytes, done, bytes.length - done);
+      if (!(n > 0)) throw new Error("short write");
+      done += n;
+    }
     fsyncSync(fd);
-  } finally {
     closeSync(fd);
-  }
-  try {
+    fd = -1;
     linkSync(tmp, file);
     return fresh;
   } catch (err) {
     if (err.code === "EEXIST") return null;
     throw err;
   } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
     try {
       unlinkSync(tmp);
     } catch {}
@@ -533,7 +543,8 @@ const routeIdFor = (stateDir) => (folder) =>
 const PRIVATE = new WeakMap();
 const PERSONAL = Symbol("personal");
 const PATH_TOKEN =
-  /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/(?!\/))[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
+  /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/+)[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
+const PATH_KEYS = new Set(["note", "report"]);
 const FOREIGN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 function homesOf(home) {
@@ -591,8 +602,14 @@ function showPath(path, folders, homes) {
 }
 
 function scrubText(text, folders, homes, found) {
-  return text.replace(PATH_TOKEN, (whole, lead, path) => {
+  return text.replace(PATH_TOKEN, (whole, lead, path, offset) => {
+    if (/^\/+$/.test(path) && /\s/.test(lead) && path !== "/") return whole;
     if (path === "/" && /\s/.test(lead)) return whole;
+    if (lead === ":" && path.startsWith("//")) {
+      const key = /([A-Za-z][\w.+-]*)$/.exec(text.slice(0, offset))?.[1];
+      if (key && !PATH_KEYS.has(key.toLowerCase()) && /^[A-Za-z][\w.+-]*$/.test(key))
+        return whole;
+    }
     const shown = showPath(path, folders, homes);
     if (found && shown.outside) found.outside = true;
     return lead + shown.text;
