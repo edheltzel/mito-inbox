@@ -580,8 +580,8 @@ const ESCAPES = /(?:%[0-9A-Fa-f]{2})+/g;
 const DRIVE_AT = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/;
 const UNSAFE_URL = ["/Users/", "/home/", "/private/", "/var/folders/"];
 const DECODES = 32;
-const HIDDEN = /%(?:25|2[Ff]|5[Cc])/;
 const MAX_PATH = 4096;
+export const scrubWork = { steps: 0 };
 export function homesOf(home) {
   const homes = [resolve(home)];
   try {
@@ -649,13 +649,11 @@ function showPath(path, ctx) {
   for (const folder of folders)
     for (const root of spellings(folder))
       for (const here of seen)
-        if (within(root, here))
-          return shown("", relative(root, here) || ".");
+        if (within(root, here)) return shown("", relative(root, here) || ".");
   for (const home of homes)
     for (const root of spellings(home))
       for (const here of seen)
-        if (within(root, here))
-          return shown("~/", relative(root, here));
+        if (within(root, here)) return relative(root, here) ? shown("~/", relative(root, here)) : { text: "~", outside: false };
   return { text: "…/" + basename(abs), outside: true };
 }
 
@@ -687,7 +685,8 @@ const sensitiveText = (v, homes) =>
   homes.some((h) => h.length > 1 && v.includes(h));
 
 const unsafeText = (v, homes) =>
-  UNSAFE_URL.some((u) => v.includes(u)) || homes.some((h) => h.length > 1 && v.includes(h));
+  UNSAFE_URL.some((u) => v.includes(u)) ||
+  homes.some((h) => h.length > 1 && v.includes(h));
 
 function byteAt(run, i) {
   return parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16);
@@ -696,14 +695,23 @@ function byteAt(run, i) {
 function decodeRun(run) {
   const n = run.length / 3;
   let out = "";
-  for (let i = 0; i < n; ) {
+  for (let i = 0; i < n;) {
     const b0 = byteAt(run, i);
     if (b0 < 0x80) {
       out += String.fromCharCode(b0);
       i++;
       continue;
     }
-    const need = b0 >= 0xf5 ? -1 : b0 >= 0xf0 ? 3 : b0 >= 0xe0 ? 2 : b0 >= 0xc2 && b0 <= 0xdf ? 1 : -1;
+    const need =
+      b0 >= 0xf5
+        ? -1
+        : b0 >= 0xf0
+          ? 3
+          : b0 >= 0xe0
+            ? 2
+            : b0 >= 0xc2 && b0 <= 0xdf
+              ? 1
+              : -1;
     let ok = need > 0 && i + need < n;
     let cp = need === 1 ? b0 & 0x1f : need === 2 ? b0 & 0x0f : b0 & 0x07;
     for (let k = 1; ok && k <= need; k++) {
@@ -732,22 +740,43 @@ function decodeRun(run) {
 
 function decodeAll(value, homes) {
   let text = value;
+  scrubWork.steps += text.length;
   let sensitive = sensitiveText(text, homes);
   let unsafe = unsafeText(text, homes);
   let leak = leakText(text, homes);
   for (let pass = 0; text.includes("%"); pass++) {
-    if (pass === DECODES) {
-      if (HIDDEN.test(text)) sensitive = unsafe = leak = true;
-      break;
-    }
+    scrubWork.steps += text.length;
     const next = text.replace(ESCAPES, decodeRun);
     if (next === text) break;
+    if (pass === DECODES) {
+      sensitive = unsafe = leak = true;
+      break;
+    }
     text = next;
     sensitive ||= sensitiveText(text, homes);
     unsafe ||= unsafeText(text, homes);
     leak ||= leakText(text, homes);
   }
   return { text, sensitive, unsafe, leak };
+}
+
+const hexOf = (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
+
+function encodeEdges(text) {
+  if (text === ".") return text;
+  let from = 0;
+  let to = text.length;
+  while (from < to && OPEN.has(text[from])) from++;
+  while (
+    to > from &&
+    (CLOSE.has(text[to - 1]) || QUOTES.has(text[to - 1]) || PROSE.has(text[to - 1]))
+  )
+    to--;
+  const enc = (part) =>
+    part.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g, (c) =>
+      c === "/" ? c : hexOf(c),
+    );
+  return enc(text.slice(0, from)) + text.slice(from, to) + enc(text.slice(to));
 }
 
 function mark(found, shown, ctx) {
@@ -759,11 +788,12 @@ function mark(found, shown, ctx) {
   }
   if (found && final.outside) found.outside = true;
   const text = /^file:/i.test(final.text) ? "./" + final.text : final.text;
-  return text.replace(/\s/g, encodeURIComponent);
+  return encodeEdges(text).replace(/\s/g, encodeURIComponent);
 }
 
 const startsAt = (v, i) =>
-  "/\\".includes(v[i]) || (v[i] === "~" && /^(?:$|\/|[A-Za-z])/.test(v.slice(i + 1, i + 2)));
+  "/\\".includes(v[i]) ||
+  (v[i] === "~" && /^(?:$|\/|[A-Za-z])/.test(v.slice(i + 1, i + 2)));
 
 function display(decoded, ctx, found) {
   const v = decoded.text;
@@ -773,24 +803,34 @@ function display(decoded, ctx, found) {
   }
   let at = v.length - 1;
   while (at > 0 && !(startsAt(v, at) && !/[\p{L}\p{N}.]/u.test(v[at - 1]))) at--;
+  scrubWork.steps += v.length - at;
   return mark(found, outsideLast(v.slice(at)), ctx);
 }
 
 function pairsOf(token) {
+  scrubWork.steps += token.length;
   const pair = new Map();
   const stack = [];
   for (let i = 0; i < token.length; i++) {
     const c = token[i];
     if (OPENERS.has(c)) stack.push(i);
-    else if (CLOSE.has(c) && stack.length && token[stack[stack.length - 1]] === CLOSE.get(c))
+    else if (
+      CLOSE.has(c) &&
+      stack.length &&
+      token[stack[stack.length - 1]] === CLOSE.get(c)
+    )
       pair.set(i, stack.pop());
   }
   return pair;
 }
 
 function peelRange(token, pair, from, to) {
-  while (from < to && OPEN.has(token[from])) from++;
+  while (from < to && OPEN.has(token[from])) {
+    from++;
+    scrubWork.steps++;
+  }
   while (to > from) {
+    scrubWork.steps++;
     const c = token[to - 1];
     if (CLOSE.has(c)) {
       const open = pair.get(to - 1);
@@ -798,7 +838,10 @@ function peelRange(token, pair, from, to) {
       to--;
     } else if (c === ".") {
       let run = 0;
-      while (to - run > from && token[to - 1 - run] === ".") run++;
+      while (to - run > from && token[to - 1 - run] === ".") {
+        run++;
+        scrubWork.steps++;
+      }
       if (run <= 2 && to - run - 1 >= from && token[to - run - 1] === "/") break;
       to -= run;
     } else if (QUOTES.has(c) || PROSE.has(c)) to--;
@@ -808,24 +851,14 @@ function peelRange(token, pair, from, to) {
 }
 
 function fileValue(whole, ctx, found) {
-  const parts = /^file:(?:\/\/([^/?#]*))?([^?#]*)/i.exec(whole);
-  if (startCount(parts[2]) > 1) return mark(found, outsideLast(parts[2]), ctx);
-  let path;
-  let host = "";
-  try {
-    const url = new URL(whole);
-    host = url.hostname;
-    path = url.pathname;
-    try {
-      path = decodeURIComponent(path);
-    } catch {}
-  } catch {
-    path = whole.replace(/^file:(?:\/\/)?/i, "").replace(/[?#].*$/s, "");
-    if (!path.startsWith("/")) path = "/" + path;
-    host = "?";
-  }
+  const parts = /^file:(?:\/\/([^/]*))?([\s\S]*)$/i.exec(whole);
+  const authority = parts[1];
+  let path = parts[2];
+  if (startCount(path) > 1) return mark(found, outsideLast(path), ctx);
+  if (authority && authority.toLowerCase() !== "localhost")
+    return mark(found, outsideLast(path), ctx);
+  if (!path.startsWith("/")) path = "/" + path;
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
-  if (host) return mark(found, outsideLast(path), ctx);
   return mark(found, showPath(path || "/", ctx), ctx);
 }
 
@@ -848,6 +881,7 @@ function scrubToken(token, ctx, found, bare) {
     return at < end;
   };
   for (;;) {
+    scrubWork.steps++;
     const c = token[at];
     if ((c === "+" || c === "@") && end - at > 1) {
       out += c;
@@ -869,16 +903,14 @@ function scrubToken(token, ctx, found, bare) {
     FILE.lastIndex = at;
     if (fileOk !== false && FILE.test(token)) {
       const value = token.slice(at, end);
-      const decoded = decodeAll(value, homes);
-      let ti = tails.length - 1;
-      while (ti > 0 && tails[ti] === "") ti--;
-      const tail = tails[ti];
-      const query = /[?#]/.test(decoded.text) && /^[.,;:!?]+$/.test(tail);
-      const whole = query ? decodeAll(value + tail, homes).text : decoded.text;
-      fileOk = /[\\/]/.test(whole) && !/^file:…\//i.test(value);
+      const cut = value.search(/[?#]/);
+      const decoded = decodeAll(cut < 0 ? value : value.slice(0, cut), homes);
+      fileOk = /[\\/]/.test(decoded.text) && !value.includes("…/");
       if (fileOk) {
-        if (query) tails[ti] = "";
-        out += fileValue(whole, ctx, found);
+        let ti = tails.length - 1;
+        while (ti > 0 && tails[ti] === "") ti--;
+        if (cut >= 0 && /^[.,;:!?]+$/.test(tails[ti])) tails[ti] = "";
+        out += fileValue(decoded.text, ctx, found);
         break;
       }
     }
@@ -895,7 +927,12 @@ function scrubToken(token, ctx, found, bare) {
     if (bare && /^\/+$/.test(value)) out += value;
     else {
       const decoded = decodeAll(value, homes);
-      out += decoded.sensitive ? display(decoded, ctx, found) : value;
+      out +=
+        value.startsWith("…") && !decoded.leak
+          ? value
+          : decoded.sensitive
+            ? display(decoded, ctx, found)
+            : value;
     }
     break;
   }
@@ -903,6 +940,7 @@ function scrubToken(token, ctx, found, bare) {
 }
 
 function mapTokens(text, change) {
+  scrubWork.steps += text.length;
   return text
     .split(/(\s+)/)
     .map((token, i) => (i % 2 || !token ? token : change(token)))
@@ -925,7 +963,8 @@ export function wire(snapshot, homes) {
   if (!Array.isArray(items)) return { ...out, ...(items === undefined ? {} : { items }) };
   out.items = items.map((item) => {
     const shown = walk(item);
-    if (typeof item.note === "string" && shown.note !== item.note) shown.noteOutside = true;
+    if (typeof item.note === "string" && shown.note !== item.note)
+      shown.noteOutside = true;
     return shown;
   });
   return Object.fromEntries(Object.keys(snapshot).map((k) => [k, out[k]]));
