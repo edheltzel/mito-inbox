@@ -16,6 +16,10 @@ import {
   realpathSync,
   statSync,
   existsSync,
+  fsyncSync,
+  linkSync,
+  unlinkSync,
+  writeSync,
 } from "node:fs";
 import {
   basename,
@@ -470,26 +474,51 @@ function readKey(file) {
   return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : null;
 }
 
+function privateDir(dir) {
+  const st = statSync(dir);
+  const mine = typeof process.getuid === "function" ? st.uid === process.getuid() : true;
+  return st.isDirectory() && mine && (st.mode & 0o077) === 0;
+}
+
+function publishKey(dir, file) {
+  const fresh = randomBytes(32);
+  const tmp = join(dir, ".route-" + randomBytes(6).toString("hex") + ".tmp");
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    writeSync(fd, fresh.toString("hex") + "\n");
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(tmp, file);
+    return fresh;
+  } catch (err) {
+    if (err.code === "EEXIST") return null;
+    throw err;
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+  }
+}
+
 function stateKey(dir) {
   if (!dir) return loose;
   if (keys.has(dir)) return keys.get(dir);
   let key = loose;
   const file = join(dir, KEY_FILE);
   try {
-    key = readKey(file) ?? loose;
-  } catch (err) {
-    if (err.code !== "ENOENT") return keys.set(dir, loose).get(dir);
-    try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const fresh = randomBytes(32);
-      writeFileSync(file, fresh.toString("hex") + "\n", { flag: "wx", mode: 0o600 });
-      key = fresh;
-    } catch {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (privateDir(dir)) {
       try {
         key = readKey(file) ?? loose;
-      } catch {}
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+        key = publishKey(dir, file) ?? readKey(file) ?? loose;
+      }
     }
-  }
+  } catch {}
   keys.set(dir, key);
   return key;
 }
@@ -502,7 +531,10 @@ export function defaultStateDir(env = process.env) {
 const routeIdFor = (stateDir) => (folder) =>
   createHmac("sha256", stateKey(stateDir)).update(folder).digest("hex").slice(0, 16);
 const PRIVATE = new WeakMap();
-const PATH_TOKEN = /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/)(?!\/)[^\s"'),;]+)/g;
+const PERSONAL = Symbol("personal");
+const PATH_TOKEN =
+  /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/(?!\/))[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
+const FOREIGN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 function homesOf(home) {
   const homes = [resolve(home)];
@@ -515,18 +547,52 @@ function homesOf(home) {
 
 const within = (root, path) => path === root || path.startsWith(root + sep);
 
+function canon(path) {
+  let head = resolve(path);
+  const tail = [];
+  for (;;) {
+    try {
+      return join(real(head), ...tail.reverse());
+    } catch {
+      const up = dirname(head);
+      if (up === head) return resolve(path);
+      tail.push(basename(head));
+      head = up;
+    }
+  }
+}
+
+const spellings = (path) => [...new Set([resolve(path), canon(path)])];
+
 function showPath(path, folders, homes) {
+  if (FOREIGN.test(path))
+    return {
+      text:
+        "…/" +
+        (path
+          .split(/[\\/]+/)
+          .filter(Boolean)
+          .pop() ?? ""),
+      outside: true,
+    };
   const abs = resolve(path.startsWith("~/") ? join(homes[0], path.slice(2)) : path);
+  const seen = spellings(abs);
   for (const folder of folders)
-    if (within(folder, abs))
-      return { text: relative(folder, abs) || ".", outside: false };
-  for (const root of homes)
-    if (within(root, abs)) return { text: "~/" + relative(root, abs), outside: false };
+    for (const root of spellings(folder))
+      for (const here of seen)
+        if (within(root, here))
+          return { text: relative(root, here) || ".", outside: false };
+  for (const home of homes)
+    for (const root of spellings(home))
+      for (const here of seen)
+        if (within(root, here))
+          return { text: "~/" + relative(root, here), outside: false };
   return { text: "…/" + basename(abs), outside: true };
 }
 
 function scrubText(text, folders, homes, found) {
-  return text.replace(PATH_TOKEN, (_, lead, path) => {
+  return text.replace(PATH_TOKEN, (whole, lead, path) => {
+    if (path === "/" && /\s/.test(lead)) return whole;
     const shown = showPath(path, folders, homes);
     if (found && shown.outside) found.outside = true;
     return lead + shown.text;
@@ -697,11 +763,8 @@ async function readTodosPrivate({
   }
   const scopes = new Map();
   for (const item of items)
-    if (item.note && item.id)
-      scopes.set(
-        item.id,
-        new Set(scopes.get(item.id)).add(item.route ? item.route.folder : "home"),
-      );
+    if (item.id)
+      scopes.set(item.id, new Set(scopes.get(item.id)).add(item.route?.id ?? PERSONAL));
   for (const item of items) if (scopes.get(item.id)?.size > 1) item.noteKey = null;
   items.sort(byRank);
   for (const item of items) delete item.order;
@@ -765,7 +828,14 @@ export function unpack(chunks) {
       ![at, i, total, items, length].every(Number.isInteger)
     )
       throw new Error(BAD_CHUNKS);
-    return { chunk, key: [at, total, items, length, f[5]].join(":"), i, total, length, sid: f[5] };
+    return {
+      chunk,
+      key: [at, total, items, length, f[5]].join(":"),
+      i,
+      total,
+      length,
+      sid: f[5],
+    };
   });
   const first = heads[0];
   if (
@@ -797,7 +867,15 @@ export function createTodoFeed({
   let pending = null;
   const read = async () => {
     try {
-      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone, keyFor, stateDir });
+      snapshot = await readTodos({
+        home,
+        tuxedo,
+        timeout,
+        now: now(),
+        timeZone,
+        keyFor,
+        stateDir,
+      });
     } catch {
       snapshot = { error: "todo read failed", at: now() };
     }
@@ -1635,7 +1713,13 @@ if (isMain && process.argv[2] === LIFELINE) {
         if (error.code === "ESRCH") stop();
       }
     }, 2000).unref();
-  const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME, keyFor: docs?.keyFor, stateDir: defaultStateDir() }) : null;
+  const feed = names.includes("todo")
+    ? createTodoFeed({
+        home: process.env.HOME,
+        keyFor: docs?.keyFor,
+        stateDir: defaultStateDir(),
+      })
+    : null;
   if (feed) {
     feed.refresh();
     setInterval(() => feed.refresh(), 15000);
