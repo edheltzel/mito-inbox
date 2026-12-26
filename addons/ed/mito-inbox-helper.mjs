@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   accessSync,
   closeSync,
@@ -33,6 +33,21 @@ const MAX_PLANS = 200;
 const NOTE_TTL = 10 * 60 * 1000;
 const OUTSIDE = "Plans folder is outside the project";
 const real = realpathSync.native;
+
+const MUSE_TIMEOUT = "1800";
+const MUSE_MAX_RUNNING = 3;
+const MUSE_MAX_NUMBERS = 4000;
+const MUSE_URL = /^http:\/\/127\.0\.0\.1:\d+\/review\/[0-9a-f-]+$/;
+
+export function museFromEnv(env = process.env) {
+  const number = (v, fallback) => (Number(v) > 0 ? Number(v) : fallback);
+  return {
+    bun: env.MITO_MUSE_BUN || "/Users/ed/.vite-plus/bin/bun",
+    script: env.MITO_MUSE || "/Users/ed/Developer/Atlas/Muse/plugins/Muse/muse",
+    ttl: number(env.MITO_MUSE_NUMBER_TTL_MS, 60000),
+    urlWait: number(env.MITO_MUSE_URL_WAIT_MS, 15000),
+  };
+}
 
 function findTuxedo() {
   const dirs = [
@@ -416,6 +431,7 @@ export function createDocs({
   maxIds = MAX_IDS,
   noteTtl = NOTE_TTL,
   limit = RESPONSE_LIMIT,
+  muse = null,
 }) {
   const byId = new Map();
   const byKey = new Map();
@@ -667,6 +683,103 @@ export function createDocs({
     return { out, entry };
   };
 
+  const museToken = muse ? randomBytes(32).toString("hex") : null;
+  const numbers = new Map();
+  const running = new Map();
+  const digest = (text) => createHash("sha256").update(String(text)).digest();
+  const museReason = () => {
+    try {
+      accessSync(muse.bun, constants.X_OK);
+    } catch {
+      return "bun is not installed at " + muse.bun;
+    }
+    try {
+      accessSync(muse.script, constants.R_OK);
+    } catch {
+      return "Muse is not installed at " + muse.script;
+    }
+    return null;
+  };
+  const issue = (id) => {
+    const now = Date.now();
+    for (const [n, v] of numbers) {
+      if (now - v.at <= muse.ttl && numbers.size < MUSE_MAX_NUMBERS) break;
+      numbers.delete(n);
+    }
+    const n = randomBytes(12).toString("base64url");
+    numbers.set(n, { id, at: now });
+    return n;
+  };
+  const museTarget = (entry) => {
+    const found = resolveRoot(entry.folder);
+    if (!found.root) return null;
+    const { root } = found;
+    if (entry.rel.includes("/") || !entry.rel.endsWith(".md")) return null;
+    if (entry.rel.endsWith(".human.md")) return null;
+    const lexical = join(root, entry.rel);
+    try {
+      if (lstatSync(lexical).isSymbolicLink()) return null;
+    } catch {
+      return null;
+    }
+    const checked = checkFile(root, lexical, beforeStat);
+    if (!checked.path || checked.path !== lexical) return null;
+    const twin = checkFile(root, join(root, entry.rel.replace(/\.md$/, ".human.md")));
+    if (!twin.path && !twin.st) return null;
+    return checked.path;
+  };
+  const museStart = (path) => {
+    const child = execFile(
+      muse.bun,
+      [muse.script, "open", path, "--json", "--print-url", "--timeout", MUSE_TIMEOUT],
+      { maxBuffer: 1024 * 1024, killSignal: "SIGKILL" },
+      () => {
+        if (running.get(path) === rec) running.delete(path);
+      },
+    );
+    child.stdin?.end();
+    const rec = { child, url: null, ready: null };
+    rec.ready = new Promise((resolve) => {
+      let seen = "";
+      const timer = setTimeout(() => finish(null), muse.urlWait);
+      const finish = (url) => {
+        clearTimeout(timer);
+        rec.url ??= url;
+        if (!url) {
+          child.kill("SIGKILL");
+          if (running.get(path) === rec) running.delete(path);
+        }
+        resolve(url);
+      };
+      child.stderr.on("data", (chunk) => {
+        if (rec.url) return;
+        seen += chunk;
+        const end = seen.indexOf("\n");
+        if (end >= 0)
+          finish(
+            MUSE_URL.test(seen.slice(0, end).trim()) ? seen.slice(0, end).trim() : null,
+          );
+        else if (seen.length > 4096) finish(null);
+      });
+      child.once("error", () => finish(null));
+      child.once("close", () => finish(null));
+    });
+    running.set(path, rec);
+    return rec;
+  };
+  const museLaunch = async (entry) => {
+    const path = museTarget(entry);
+    if (!path) return { status: 403 };
+    let rec = running.get(path);
+    const already = Boolean(rec);
+    if (!rec) {
+      if (running.size >= MUSE_MAX_RUNNING) return { status: 429 };
+      rec = museStart(path);
+    }
+    const url = await rec.ready;
+    return url ? { status: 200, url, already } : { status: 502 };
+  };
+
   let snapFlight = null;
   const build = async (notes) => {
     const listed = await (notes.length
@@ -693,6 +806,10 @@ export function createDocs({
       });
       return { ...r, plans, handoff: r.handoff ? place(r.handoff) : null };
     });
+    const reason = muse ? museReason() : null;
+    if (muse && !reason)
+      for (const r of routesOut)
+        for (const p of r.plans) if (p.twin) p.twin.n = issue(p.twin.id);
     const known = new Set();
     for (const out of jobs.keys()) known.add(out.id);
     if (notes.length) {
@@ -746,6 +863,7 @@ export function createDocs({
       routes: routesOut,
       skipped: listed.skipped.map(({ name, reason }) => ({ name: label(name), reason })),
     };
+    if (muse) snapshot.muse = reason ? { reason } : { token: museToken };
     if (listed.truncated)
       Object.assign(snapshot, { truncated: true, omitted: listed.omitted });
     const guide = Math.floor(limit / WRAP);
@@ -774,6 +892,27 @@ export function createDocs({
   return {
     size: () => byKey.size,
     keyFor,
+
+    async openInMuse({ token, id, n }) {
+      if (!muse || museReason()) return { status: 403 };
+      const given = digest(token);
+      if (typeof token !== "string" || !timingSafeEqual(given, digest(museToken)))
+        return { status: 403 };
+      const entry = typeof id === "string" ? byId.get(id) : undefined;
+      const issued = typeof n === "string" ? numbers.get(n) : undefined;
+      if (!entry || !entry.listed || !issued || issued.id !== id) return { status: 403 };
+      numbers.delete(n);
+      if (Date.now() - issued.at > muse.ttl) return { status: 403 };
+      const read = await routes();
+      if (read.error || !read.routes.some((r) => r.folder === entry.folder))
+        return { status: 403 };
+      return museLaunch(entry);
+    },
+
+    stopMuse() {
+      for (const rec of running.values()) rec.child.kill("SIGKILL");
+      running.clear();
+    },
 
     list() {
       flight ??= scan().finally(() => {
@@ -838,7 +977,26 @@ if (isMain) {
 
   const port = Number(process.env.MITO_HELPER_PORT || 48792);
   const routes = { todo: "todo", docs: "docs", muse: "muse" };
-  const docs = names.includes("docs") ? createDocs({ home: process.env.HOME }) : null;
+  const museOn = names.includes("docs") && names.includes("muse");
+  const docs = names.includes("docs")
+    ? createDocs({ home: process.env.HOME, muse: museOn ? museFromEnv() : null })
+    : null;
+  const stop = () => {
+    docs?.stopMuse();
+    process.exit(0);
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  process.on("exit", () => docs?.stopMuse());
+  const parent = Number(process.env.EMPRYO_PARENT_PID);
+  if (docs && Number.isInteger(parent) && parent > 1)
+    setInterval(() => {
+      try {
+        process.kill(parent, 0);
+      } catch (error) {
+        if (error.code === "ESRCH") stop();
+      }
+    }, 2000).unref();
 
   createServer(async (req, res) => {
     const send = (status, body = "") => {
@@ -846,10 +1004,33 @@ if (isMain) {
       res.end(body && JSON.stringify(body));
     };
     try {
+      const { pathname } = new URL(req.url, "http://127.0.0.1");
+      if (museOn && pathname === "/muse/open") {
+        if (req.method !== "POST") return send(405);
+        if (!hostOk(req, port) || crossSite(req)) return send(403);
+        let raw = "";
+        for await (const chunk of req) {
+          raw += chunk;
+          if (raw.length > 2048) return send(403);
+        }
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          return send(403);
+        }
+        const got = await docs.openInMuse({
+          token: req.headers["x-mito-token"],
+          id: body?.id,
+          n: body?.n,
+        });
+        return got.status === 200
+          ? send(200, { ok: true, url: got.url, already: got.already })
+          : send(got.status);
+      }
       if (req.method !== "GET") return send(405);
       if (!hostOk(req, port)) return send(403);
       if (crossSite(req)) return send(403);
-      const { pathname } = new URL(req.url, "http://127.0.0.1");
       if (docs && pathname === "/docs") return send(200, packDocs(await docs.snapshot()));
       const doc = docs && /^\/docs\/([A-Za-z0-9_-]{12,})$/.exec(pathname);
       if (doc) {

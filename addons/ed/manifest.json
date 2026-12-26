@@ -53,7 +53,22 @@
     },
     "muse": {
       "requires": ["docs"],
-      "pulses": []
+      "pulses": [],
+      "intents": {
+        "muse-open": {
+          "call": {
+            "url": "http://127.0.0.1:48792/muse/open",
+            "method": "POST",
+            "headers": {
+              "x-mito-token": "{{token}}"
+            },
+            "body": {
+              "id": "{{id}}",
+              "n": "{{n}}"
+            }
+          }
+        }
+      }
     }
   }
 }

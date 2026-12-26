@@ -147,12 +147,16 @@ const fileOf = (f) => ({
   id: f.id,
   name: f.name,
   where: f.where || f.name,
+  ...(typeof f.n === "string" ? { n: f.n } : {}),
   text: typeof f.text === "string" ? f.text : null,
   ...(f.tooLarge ? { tooLarge: f.tooLarge } : {}),
   ...(f.unreadable ? { unreadable: f.unreadable } : {}),
 });
 
 const TOO_BIG = "Too large to show here";
+const MUSE_HELP =
+  "Opens the full plan in Muse. A review can write comments into the plan file and create temporary files in docs/plans.";
+const MUSE_WAIT = "Muse is not ready yet. It will be in a moment.";
 
 export function bodyOf(file) {
   if (file && typeof file.text === "string") return { state: "text", text: file.text };
@@ -331,7 +335,7 @@ export function describeDocs(snapshot) {
     notes: r.notes || [],
   }));
   const any = routes.some((r) => r.plans.length || r.handoff || r.message);
-  return { state: any ? "ready" : "empty", message: "", routes };
+  return { state: any ? "ready" : "empty", message: "", routes, muse: data.muse || null };
 }
 
 export function readMessage(result) {
@@ -411,7 +415,9 @@ export function DocsPanel({
   jump,
   selection,
   select,
+  intent,
 }) {
+  const [sent, setSent] = hooks.useState({ n: null, note: "" });
   const shownView = view === "handoffs" ? "handoffs" : "plans";
   const [local, setLocal] = hooks.useState(
     jump
@@ -438,6 +444,28 @@ export function DocsPanel({
     const full = !!sel.full && !!item.twin;
     const shown = full ? item.twin : item;
     const body = bodyOf(shown);
+    const muse = snapshot && snapshot.data && snapshot.data.muse;
+    const target = item.twin;
+    const museOff =
+      !muse || !muse.token || !target || !target.n || typeof intent !== "function";
+    const museSpent = !!target && sent.n === target.n;
+    const museReason = muse && muse.reason ? muse.reason : MUSE_WAIT;
+    const openInMuse = async () => {
+      if (museOff || museSpent) return;
+      setSent({ n: target.n, note: "Opening in Muse..." });
+      let note = "Sent to Muse. Its page opens in your browser.";
+      try {
+        const out = await intent("muse-open", {
+          id: target.id,
+          n: target.n,
+          token: muse.token,
+        });
+        if (out && out.ok === false) note = "Muse did not open.";
+      } catch {
+        note = "Muse did not open.";
+      }
+      setSent({ n: target.n, note });
+    };
     content = [
       h(
         "div",
@@ -448,8 +476,24 @@ export function DocsPanel({
             { "aria-pressed": full, onClick: () => setPicked({ ...sel, full: !full }) },
             full ? "Human version" : "Full plan",
           ),
+        target &&
+          button(
+            {
+              key: "muse",
+              disabled: museOff || museSpent,
+              title: MUSE_HELP,
+              onClick: openInMuse,
+            },
+            "Open in Muse",
+          ),
         h("span", { className: "docName" }, shown.name),
       ),
+      target &&
+        h(
+          "p",
+          { key: "museNote", className: "docNote", role: "status" },
+          sent.n === target.n && sent.note ? sent.note : museOff ? museReason : MUSE_HELP,
+        ),
       body.state === "text" &&
         statusOf(body.text) &&
         h("p", { key: "status", className: "docStatus" }, statusOf(body.text)),
