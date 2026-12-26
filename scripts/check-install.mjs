@@ -1610,6 +1610,52 @@ const deep = (root) => {
       read(rolled, "manifest.json") === "OLD MANIFEST",
   );
 }
+for (const names of ["todo,docs", "todo,docs,muse"]) {
+  const dir = tmp("ed-mito-with");
+  install(dir, "--ed", "--mito-mode", "--with", names);
+  const m = manifestOf(dir);
+  const label = "--ed --mito-mode --with " + names;
+  const list = names.split(",");
+  const added = ids(m).filter((id) => !["git", "sessions", "tabs"].includes(id));
+  expect(
+    label + ": Mito mode on and the agent name Mito",
+    VARS.every((k) => m.vars[k].default === "on") && m.vars.AGENT_NAME.default === "Mito",
+  );
+  expect(
+    label + ": helper declared with the names as plain arguments",
+    m.helper?.run === "bun mito-inbox-helper.mjs " + list.join(" "),
+  );
+  expect(
+    label + ": only the todo and docs pulses are added",
+    JSON.stringify(added) === JSON.stringify(["todo", "docs"]) &&
+      JSON.stringify(m.pulses.slice(0, 3)) === JSON.stringify(publicPulses),
+  );
+  expect(label + ": show_failures on", m.state.show_failures === true);
+  const build = (text) => text.match(/\/\/ mito-ed-build: ([0-9a-f]+)\s*$/)?.[1];
+  expect(
+    label + ": the build ids in the installed bundle and helper match the staged build",
+    build(read(dir, "mito-home.mjs")) &&
+      build(read(dir, "mito-home.mjs")) === build(read(dir, "mito-inbox-helper.mjs")) &&
+      build(read(dir, "mito-home.mjs")) ===
+        JSON.parse(read(edFrom, "manifest.json")).build,
+  );
+  expect(label + ": Settings is baked with the names", baked(dir) === names);
+}
+{
+  const dir = tmp("ed-mito-bare");
+  install(dir, "--ed", "--mito-mode");
+  const m = manifestOf(dir);
+  expect(
+    "--ed --mito-mode: Mito vars on, no helper, no add-on pulses, nothing baked",
+    VARS.every((k) => m.vars[k].default === "on") &&
+      m.vars.AGENT_NAME.default === "Mito" &&
+      !("helper" in m) &&
+      JSON.stringify(m.pulses) === JSON.stringify(publicPulses) &&
+      baked(dir) === "none" &&
+      !existsSync(join(dir, "mito-inbox-helper.mjs")) &&
+      m.state.show_failures === true,
+  );
+}
 {
   const dir = tmp("roundtrip");
   install(dir, "--ed", "--with", "todo,docs,muse");
