@@ -2958,6 +2958,52 @@ const S = {
   },
   async H310P() { return S.H310("page"); },
   async H310C() { return S.H310("context"); },
+  async Q21A() {
+    const win = window, Real = win.ResizeObserver;
+    const made = [];
+    win.ResizeObserver = class extends Real {
+      constructor(cb) { super(cb); this.quickSeen = false; made.push(this); }
+      observe(el, o) { if (el.classList?.contains("quick")) this.quickSeen = true; return super.observe(el, o); }
+    };
+    try {
+      boot({ lanes: [lane({ tabId: "Q1", label: "Observer", checkout: "/r/App", phase: "running" })] });
+      await wait(150);
+      const mounted = made.filter((o) => o.quickSeen).length;
+      for (let i = 0; i < 6; i++) { rerender(); await wait(60); }
+      const after = made.filter((o) => o.quickSeen).length;
+      return { ok: mounted === 1 && after === 1, detail: JSON.stringify({ mounted, afterRerenders: after }) };
+    } finally {
+      win.ResizeObserver = Real;
+    }
+  },
+  async Q21B() {
+    const app = document.getElementById("app"), win = window, Real = win.ResizeObserver;
+    const made = [];
+    win.ResizeObserver = class extends Real {
+      constructor(cb) { super(cb); this.cb = cb; made.push(this); }
+    };
+    const fire = async () => { made.forEach((o) => o.cb([], o)); await wait(100); };
+    const fade = () => !!document.querySelector(".quickWrap .fade");
+    try {
+      boot({ lanes: [lane({ tabId: "Q2", label: "Width", checkout: "/r/App", phase: "running" })] });
+      app.style.width = "800px"; await wait(150); await fire();
+      const wide = fade();
+      app.style.width = "220px"; await fire();
+      const narrow = fade();
+      app.style.width = "800px"; await fire();
+      const widened = fade();
+      const quick = document.querySelector(".quick");
+      app.style.width = "600px"; await fire();
+      const snug = fade();
+      data.lanes.lanes.push(lane({ tabId: "Q3", label: "Extra", checkout: "/r/Elsewhere-With-A-Long-Project-Name", phase: "running" }));
+      rerender(); await wait(300);
+      const grown = fade();
+      return { ok: !wide && narrow && !widened && !snug && grown, detail: JSON.stringify({ wide, narrow, widened, snug, grown, content: quick.scrollWidth }) };
+    } finally {
+      app.style.width = "";
+      win.ResizeObserver = Real;
+    }
+  },
   async U18A() {
     const rule = { mitoTree: { project: { actions: [{ id: "open-inbox", label: "Open Inbox", at: "row", open: "extension:inbox-page" }] } } };
     const rs = manifest.reshape || {};
