@@ -431,19 +431,20 @@ test("reads: ordinary global tasks, open and done, are Personal; route records a
 
 test("reads: each item carries its route and tuxedo's own fields", async () => {
   const w = world();
-  const f = w.project("Alpha", [
+  w.project("Alpha", [
     "(A) 2026-12-01 hello +alpha @home due:2026-12-30 rec:+1w id:h1 note:/n/p.md pr:https://e.test/1 report:/r.md",
   ]);
   const [item] = (await read(w)).items;
-  assert.deepEqual(item.route, { tag: "alpha", name: "Alpha", folder: f });
+  assert.deepEqual({ ...item.route, id: 0 }, { id: 0, tag: "alpha", name: "Alpha" });
   assert.equal(item.priority, "A");
   assert.equal(item.due, "2026-12-30");
   assert.equal(item.rec, "+1w");
   assert.deepEqual(item.contexts, ["home"]);
   assert.equal(item.id, "h1");
-  assert.equal(item.note, "/n/p.md");
+  assert.equal(item.note, "…/p.md");
+  assert.equal(item.noteOutside, true);
   assert.equal(item.pr, "https://e.test/1");
-  assert.equal(item.report, "/r.md");
+  assert.equal(item.report, "…/r.md");
 });
 
 test("deps: resolved in the global list first, then the routes", async () => {
@@ -484,7 +485,8 @@ test("reads: a path with a space is read", async () => {
   w.project("AI visibility", ["2026-12-01 spaced +ai"]);
   const s = await read(w);
   assert.equal(s.items.length, 1);
-  assert.ok(s.items[0].route.folder.includes("AI visibility"));
+  assert.equal(s.items[0].route.name, "AI visibility");
+  assert.match(s.items[0].route.id, /^[0-9a-f]{16}$/);
 });
 
 test("reads: a missing file is reported and never runs tuxedo; others still show", async () => {
@@ -751,7 +753,7 @@ test("U12-01: a project folder that is HOME by identity is refused", async () =>
   w.addGlobal("2026-11-01 Alias +alias @route todo:" + alias + "/todo.txt");
   const snap = await read(w);
   assert.equal(personalCount(snap, "2026-12-01 personal one"), 1);
-  assert.equal(snap.routes.filter((r) => r.folder === w.home).length, 0);
+  assert.equal(snap.routes.filter((r) => r.name === "Alias").length, 0);
 });
 
 test("U12-02: todo.txt moved before the ls launch is refused and never recreated", async () => {
@@ -1193,4 +1195,75 @@ test("U12-21: a Personal note with a unique id gets no key", async () => {
   const docs = createDocs({ home: w.home, tuxedo: w.standin });
   const snap = await read(w, { keyFor: docs.keyFor });
   assert.equal(snap.items.find((i) => i.id === "solo").noteKey, null);
+});
+
+const strings = (value, out = []) => {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => strings(v, out));
+  else if (value && typeof value === "object")
+    Object.values(value).forEach((v) => strings(v, out));
+  return out;
+};
+
+test("U12-20: the decoded GET /todo has no absolute, home or fixture path in any string", async () => {
+  const w = world();
+  const folder = w.project("Demo", [
+    "2026-12-01 Alpha +demo id:a note:docs/plans/a.md",
+    "2026-12-01 Beta +demo id:b note:" +
+      join(w.root, "repos", "Demo") +
+      "/docs/plans/b.md",
+    "2026-12-01 Gamma +demo id:g note:" +
+      join(w.root, "elsewhere", "g.md") +
+      " report:" +
+      join(w.home, "r.md"),
+  ]);
+  w.addGlobal("2026-12-01 Personal id:p note:" + join(w.home, "docs", "p.md"));
+  const { port, child } = await boot(w, ["todo"]);
+  try {
+    const snap = unpack(JSON.parse((await get(port, "/todo")).body));
+    assert.equal(snap.error, undefined);
+    const text = strings(snap);
+    for (const s of text) {
+      assert.ok(!s.includes(w.root), s);
+      assert.ok(!/(^|[\s:=(])\//.test(s), s);
+    }
+    const by = (id) => snap.items.find((i) => i.id === id);
+    assert.equal(by("a").note, "docs/plans/a.md");
+    assert.equal(by("b").note, "docs/plans/b.md");
+    assert.ok(by("b").raw.includes("note:docs/plans/b.md"));
+    assert.equal(by("g").note, "…/g.md");
+    assert.equal(by("g").noteOutside, true);
+    assert.equal(by("g").report, "~/r.md");
+    assert.equal(by("p").note, "~/docs/p.md");
+    assert.match(by("a").key, /^[0-9a-f]{16}#\d+$/);
+    assert.equal(by("a").route.id, snap.routes[0].id);
+    assert.equal(snap.routes[0].name, "Demo");
+    assert.equal(snap.routes[0].folder, undefined);
+    assert.equal(by("a").route.folder, undefined);
+    assert.equal(folder.length > 0, true);
+  } finally {
+    child.kill();
+  }
+});
+
+test("U12-20: the helper keeps folders private and still resolves notes", async () => {
+  const w = world();
+  const folder = w.project("Demo", [
+    "2026-12-01 Beta +demo id:b note:" +
+      join(w.root, "repos", "Demo") +
+      "/docs/plans/b.md",
+  ]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "b.md"), "# b\n");
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  const asked = noteRequests(snap);
+  assert.deepEqual(asked, [
+    { ref: "b", folder, path: join(folder, "docs", "plans", "b.md") },
+  ]);
+  const shown = unpackChunks(packDocs(await docs.snapshot({ notes: asked })));
+  assert.match(
+    jumpFor({ data: shown }, snap.items[0].noteKey, "docs/plans/b.md").text,
+    /^# b/,
+  );
 });
