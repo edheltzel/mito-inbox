@@ -27,7 +27,11 @@ import {
   pack,
   unpack,
   createTodoFeed,
+  createDocs,
+  packDocs,
+  noteRequests,
 } from "../../addons/ed/mito-inbox-helper.mjs";
+import { unpackChunks, jumpFor } from "../../addons/ed/docs-view.mjs";
 
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
 const NY = "America/New_York";
@@ -1110,3 +1114,31 @@ for (const [name, body, timeout, message] of [
     assert.equal(snap.items.find((i) => i.raw.includes("Task")).status, "ready");
   });
 }
+
+test("U12-18: a task note gets a key from its task id and opens the right file in the docs snapshot", async () => {
+  const w = world();
+  const folder = w.project("Notes", [
+    "2026-12-01 with note +notes id:t1 note:docs/plans/b.md",
+    "2026-12-01 no id +notes note:docs/plans/a.md",
+    "2026-12-01 no note +notes id:t3",
+  ]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# plan a\n");
+  writeFileSync(join(folder, "docs", "plans", "b.md"), "# plan b\n");
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  const byId = (id) => snap.items.find((i) => i.id === id);
+  assert.equal(byId("t1").noteKey, docs.keyFor("t1"));
+  assert.match(byId("t1").noteKey, /^[0-9a-f]{16}$/);
+  assert.equal(snap.items.find((i) => i.raw.includes("no id")).noteKey, null);
+  assert.equal(byId("t3").noteKey, null);
+  assert.equal(snap.items.find((i) => i.raw.includes("no id")).note, "docs/plans/a.md");
+  const asked = noteRequests(snap);
+  assert.deepEqual(asked, [{ ref: "t1", folder, path: "docs/plans/b.md" }]);
+  const shown = unpackChunks(packDocs(await docs.snapshot({ notes: asked })));
+  const jump = jumpFor({ data: shown }, byId("t1").noteKey, "docs/plans/b.md");
+  assert.equal(jump.text, "# plan b\n");
+  assert.equal(jumpFor({ data: shown }, byId("t3").noteKey, "x"), null);
+  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY, keyFor: docs.keyFor });
+  assert.equal((await feed.refresh()).items.find((i) => i.id === "t1").noteKey, docs.keyFor("t1"));
+});

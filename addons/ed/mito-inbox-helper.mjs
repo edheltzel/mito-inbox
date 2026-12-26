@@ -463,6 +463,7 @@ export async function readTodos({
   now = Date.now(),
   timeZone,
   beforeLaunch,
+  keyFor,
 } = {}) {
   const bin = tuxedo || findTuxedo();
   if (!bin) return { error: "tuxedo not found" };
@@ -558,6 +559,8 @@ export async function readTodos({
     const where = route && { tag: route.tag, name: route.name, folder: route.folder };
     for (const row of rows) {
       const { status, reason } = judge(row, today, known);
+      const id = rawTags(row.raw, "id")[0] ?? null;
+      const note = rawTags(row.raw, "note")[0] ?? null;
       items.push({
         key: (route ? route.folder : "home") + "#" + row.n,
         route: where,
@@ -572,9 +575,10 @@ export async function readTodos({
         due: row.due,
         rec: row.rec,
         t: row.t,
-        id: rawTags(row.raw, "id")[0] ?? null,
+        id,
         deps: rawTags(row.raw, "dep"),
-        note: rawTags(row.raw, "note")[0] ?? null,
+        note,
+        noteKey: note && id && keyFor ? keyFor(id) : null,
         pr: rawTags(row.raw, "pr")[0] ?? null,
         report: rawTags(row.raw, "report")[0] ?? null,
         status,
@@ -664,12 +668,13 @@ export function createTodoFeed({
   timeout,
   now = () => Date.now(),
   timeZone,
+  keyFor,
 } = {}) {
   let snapshot = null;
   let pending = null;
   const read = async () => {
     try {
-      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone });
+      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone, keyFor });
     } catch {
       snapshot = { error: "todo read failed", at: now() };
     }
@@ -686,6 +691,12 @@ export function createTodoFeed({
     current: () =>
       snapshot && !pending ? Promise.resolve(snapshot) : (pending ?? refresh()),
   };
+}
+
+export function noteRequests(snapshot) {
+  return (snapshot?.items ?? [])
+    .filter((item) => item.noteKey && item.route)
+    .map((item) => ({ ref: item.id, folder: item.route.folder, path: item.note }));
 }
 
 const inside = (root, path) => path.startsWith(root + sep);
@@ -1503,11 +1514,11 @@ if (isMain && process.argv[2] === LIFELINE) {
         if (error.code === "ESRCH") stop();
       }
     }, 2000).unref();
-    const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME }) : null;
-    if (feed) {
-      feed.refresh();
-      setInterval(() => feed.refresh(), 15000);
-    }
+  const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME, keyFor: docs?.keyFor }) : null;
+  if (feed) {
+    feed.refresh();
+    setInterval(() => feed.refresh(), 15000);
+  }
 
   createServer(async (req, res) => {
     const send = (status, body = "") => {
