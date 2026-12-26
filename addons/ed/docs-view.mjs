@@ -396,6 +396,8 @@ export const DOCS_CSS = [
   ".docsView .docStatus{display:inline-block;margin:0 0 4px;padding:0 8px;border-radius:999px;font-size:12px;line-height:20px;font-weight:500;color:var(--question);background:color-mix(in srgb,var(--question) 14%,transparent)}",
 ].join("\n");
 
+const DONE_CAP = 64;
+
 const livePairs = (snapshot) => {
   const live = new Set();
   for (const r of listed(snapshot))
@@ -406,14 +408,17 @@ const livePairs = (snapshot) => {
 
 export function useDocsSelections(hooks) {
   const [chosen, setChosen] = hooks.useState({});
-  const [store] = hooks.useState({ notes: {}, live: null });
+  const [store] = hooks.useState({ notes: {}, live: null, done: new Set() });
   const [, redraw] = hooks.useState(0);
   const spent = {
-    has: (key) => key in store.notes,
+    has: (key) => key in store.notes || store.done.has(key),
     note: (key) => store.notes[key],
     set(key, note) {
       if (store.live && !store.live.has(key)) return;
       store.notes[key] = note;
+      store.done.delete(key);
+      store.done.add(key);
+      if (store.done.size > DONE_CAP) store.done.delete(store.done.values().next().value);
       redraw((n) => n + 1);
     },
     prune(snapshot) {
@@ -422,8 +427,10 @@ export function useDocsSelections(hooks) {
         if (!store.live.has(key)) delete store.notes[key];
     },
     size: () => Object.keys(store.notes).length,
+    doneSize: () => store.done.size,
     reset() {
       store.notes = {};
+      store.done = new Set();
       store.live = null;
     },
   };
