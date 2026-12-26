@@ -126,6 +126,8 @@ export async function renderedControls(root) {
     "test/vendor/preact.module.js",
     "test/vendor/hooks.module.js",
   ];
+  if (!existsSync(join(root, "node_modules", "lucide-static", "icons")))
+    throw new Error("icons missing: symlink node_modules");
   const hash = createHash("sha256");
   for (const file of inputs) hash.update(file + "\0" + read(join(root, file)));
   const cache = join(
