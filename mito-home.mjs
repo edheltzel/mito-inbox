@@ -35,14 +35,12 @@ function displayTitle(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+// src/ed-off.mjs
+var addonsFrom = () => null;
+var addonsSection = () => null;
+
 // src/config.mjs
 var DEFAULT_AGENT = "Mito";
-function addonsFrom(value) {
-  const text = String(value ?? "").trim();
-  if (!text || text === "public") return null;
-  if (text === "none") return [];
-  return text.split(",").filter((name2) => /^[a-z]+$/.test(name2));
-}
 function configFrom(vars) {
   if (vars === void 0 || vars === null)
     return {
@@ -60,7 +58,7 @@ function configFrom(vars) {
     boardNotes: on("BOARD_NOTES"),
     receipts: on("RECEIPTS"),
     rules: on("RULES"),
-    addons: addonsFrom(v.ED_ADDONS),
+    addons: addonsFrom(v),
     provided: true
   };
 }
@@ -526,17 +524,7 @@ function settingsImpl(ctx) {
       }),
       "Show failed and stopped lanes under Updates"
     ),
-    cfg.addons && h(
-      "fieldset",
-      null,
-      h("legend", null, "Add-ons"),
-      h("p", null, "Add-ons on: " + (cfg.addons.join(", ") || "none")),
-      h(
-        "p",
-        null,
-        "Change them by installing again: node scripts/install.mjs --ed --with todo,docs,muse (the names you want)."
-      )
-    ),
+    addonsSection(h, cfg),
     h(
       "fieldset",
       null,

@@ -9,6 +9,7 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+const KNOWN = ["todo", "docs", "muse"];
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
 const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
@@ -17,29 +18,37 @@ const stop = (message) => {
   process.exit(1);
 };
 
-const withValue = value("--with");
+const withIndex = args.indexOf("--with");
+if (withIndex !== args.lastIndexOf("--with"))
+  stop("--with is given once: --with todo,docs");
+const withValue = withIndex === -1 ? null : args[withIndex + 1];
+if (withIndex !== -1 && (withValue === undefined || withValue.startsWith("--")))
+  stop("--with needs add-on names: " + KNOWN.join(", "));
 const ed = flag("--ed") || withValue !== null;
 const names = withValue === null ? [] : withValue.split(",");
-const KNOWN = ["todo", "docs", "muse"];
 for (const name of names)
   if (!KNOWN.includes(name))
     stop("unknown add-on '" + name + "'. Known: " + KNOWN.join(", "));
-if (withValue !== null && withValue === "") stop("--with needs add-on names: " + KNOWN.join(", "));
+if (new Set(names).size !== names.length)
+  stop("--with lists an add-on twice: " + withValue);
 if (names.includes("muse") && !names.includes("docs"))
   stop("add-on 'muse' needs 'docs': use --with docs,muse");
 
 const dir = value("--dir") || join(homedir(), ".empryo", "morphs");
-const source = ed ? "dist/ed" : ".";
-if (ed && !existsSync("dist/ed/manifest.json")) stop("dist/ed is missing: run npm run build");
+const from = value("--ed-from") || "dist/ed";
+const source = ed ? from : ".";
+if (ed && !existsSync(join(from, "manifest.json")))
+  stop(from + " is missing: run npm run build");
 
 const manifest = JSON.parse(readFileSync("mito-home.json", "utf8"));
 if (flag("--mito-mode"))
   for (const name of ["BOARD_NOTES", "RECEIPTS", "RULES"])
     manifest.vars[name].default = "on";
 
-const preset = ed ? JSON.parse(readFileSync("dist/ed/manifest.json", "utf8")) : null;
+const preset = ed ? JSON.parse(readFileSync(join(from, "manifest.json"), "utf8")) : null;
 const helperFile = preset ? preset.helper.file : "mito-inbox-helper.mjs";
 if (preset) {
+  manifest.state.show_failures ??= true;
   manifest.vars[preset.var.name] = {
     label: preset.var.label,
     hint: preset.var.hint,

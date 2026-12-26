@@ -38,9 +38,11 @@ The public build has no helper and runs nothing beyond the Inbox's own Git, sess
 | `node scripts/install.mjs --ed --with todo` | todo | declared, started with `todo` |
 | `node scripts/install.mjs --ed --with todo,docs,muse` | those named | declared, started with `todo docs muse` |
 
-- `--with` takes `todo`, `docs`, `muse`, comma separated. It implies `--ed`. An unknown name, an empty list, or `muse` without `docs` stops the install before anything is written.
+- `--with` takes `todo`, `docs`, `muse`, comma separated, once. It implies `--ed`. An unknown name, a repeated name, a repeated or empty `--with`, or `muse` without `docs` stops the install before anything is written.
+- `--ed` also turns on "Show failed and stopped lanes under Updates" (`show_failures`) as the install default. Your own choice in Settings still wins. A public install leaves it off.
+- `--ed-from <folder>` installs the Ed bundle from a folder other than `dist/ed`.
 - Pulses are added only for named add-ons, and the helper's `run` line is `bun mito-inbox-helper.mjs` plus the same names as plain arguments, with `port` and `hint` like Pick Up's. With no names the helper exits.
 - A plain install over an Ed install removes the helper file and writes the public manifest again.
 - `--ed` adds the variable `ED_ADDONS`, which lists the add-ons that install runs (`none` when empty). To change them, install again with the command above. The public manifest never has an `ED_` variable.
 - `npm run check` runs `scripts/check-public.mjs`, which fails if the public manifest has a `helper`, a `127.0.0.1` URL or an `ED_` variable, or if the public bundle contains `tuxedo`, `Muse` or the helper port.
-- Settings shows an **Add-ons** section only when `ED_ADDONS` is set and is not `public`: "Add-ons on: todo, docs" (or "none") and the command that changes them. A public install has no such line.
+- Settings shows an **Add-ons** section only in the Ed bundle, and only when `ED_ADDONS` is set and is not `public`. The public bundle does not contain that code: "Add-ons on: todo, docs" (or "none") and the command that changes them. A public install has no such line.

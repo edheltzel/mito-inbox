@@ -42,9 +42,7 @@
       ]
     },
     "muse": {
-      "requires": [
-        "docs"
-      ],
+      "requires": ["docs"],
       "pulses": []
     }
   }

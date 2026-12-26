@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { transform } from "esbuild";
 
 const args = process.argv.slice(2);
 const value = (name, fallback) =>
@@ -7,17 +8,48 @@ const value = (name, fallback) =>
 const manifestText = readFileSync(value("--manifest", "mito-home.json"), "utf8");
 const manifest = JSON.parse(manifestText);
 const bundle = readFileSync(value("--bundle", "mito-home.mjs"), "utf8");
+const folded = (
+  await transform(bundle, { minifySyntax: true, charset: "utf8", format: "esm" })
+).code;
+
+const LOCAL =
+  /^(localhost|0\.0\.0\.0|127\.\d+(\.\d+){0,2}|\[?::1?\]?|\[?::ffff:[^\]]*\]?)$/i;
+const strings = (node) =>
+  typeof node === "string"
+    ? [node]
+    : node && typeof node === "object"
+      ? Object.values(node).flatMap(strings)
+      : [];
 
 const problems = [];
 if ("helper" in manifest) problems.push("public manifest declares a helper");
-if (manifestText.includes("127.0.0.1")) problems.push("public manifest has a 127.0.0.1 URL");
+for (const text of strings(manifest)) {
+  for (const url of text.match(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi) || []) {
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {}
+    if (LOCAL.test(host)) problems.push("public manifest has a local URL " + url);
+  }
+}
+if (manifestText.includes("127.0.0.1"))
+  problems.push("public manifest has a 127.0.0.1 URL");
 for (const name of Object.keys(manifest.vars || {}))
-  if (name.startsWith("ED_")) problems.push("public manifest has Ed variable " + name);
-for (const word of ["tuxedo", "Muse", "48792"])
-  if (bundle.includes(word)) problems.push("public bundle contains " + word);
+  if (name.toUpperCase().startsWith("ED_"))
+    problems.push("public manifest has Ed variable " + name);
+for (const [label, text] of [
+  ["bundle", bundle],
+  ["folded bundle", folded],
+]) {
+  for (const word of ["tuxedo", "Muse", "48792"])
+    if (text.includes(word)) problems.push("public " + label + " contains " + word);
+  if (/ed_addons/i.test(text)) problems.push("public " + label + " contains ED_ADDONS");
+  if (/--ed\b|--with\b/.test(text))
+    problems.push("public " + label + " contains the --ed or --with install flags");
+}
 
 if (problems.length) {
-  for (const problem of problems) console.error("FAIL " + problem);
+  for (const problem of [...new Set(problems)]) console.error("FAIL " + problem);
   process.exit(1);
 }
 console.log("ok   public build has no add-on trace");

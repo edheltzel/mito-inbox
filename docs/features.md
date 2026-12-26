@@ -205,3 +205,7 @@ These parts of the code are not features on their own. Each line says why.
 - `state:running`: manifest default from 1.x; not read by the view.
 - `state:quiet`: manifest default from 1.x; not read by the view.
 - `state:new_runs`: manifest default from 1.x; not read by the view.
+- `export:src/ed.mjs#addonsFrom`: Ed bundle only; reads which add-ons the install runs from `ED_ADDONS`.
+- `export:src/ed.mjs#addonsSection`: Ed bundle only; the Settings line that lists the add-ons that are on.
+- `export:src/ed-off.mjs#addonsFrom`: public bundle stand-in for `ed.mjs`; no add-ons, no add-on text.
+- `export:src/ed-off.mjs#addonsSection`: public bundle stand-in for `ed.mjs`; renders nothing.

@@ -13,7 +13,10 @@ createServer((req, res) => {
   };
   if (req.method !== "GET") return send(405);
   if (req.headers.host !== "127.0.0.1:" + port) return send(403);
-  if (req.headers.origin) return send(403);
+  if (
+    req.rawHeaders.some((header, i) => i % 2 === 0 && header.toLowerCase() === "origin")
+  )
+    return send(403);
   const name = routes[req.url.slice(1)];
   if (!name || !names.includes(name)) return send(404);
   send(200, { stub: "U12 slot", add_on: name, items: [] });
