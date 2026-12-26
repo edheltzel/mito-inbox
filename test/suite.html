@@ -2738,6 +2738,19 @@ const S = {
     const stays = !expanded();
     return { ok: shownFolded && opened && remount && closed && stays, detail: JSON.stringify({ shownFolded, opened, remount, closed, stays, fold: gFold() }) };
   },
+  async G16() {
+    const t = (text) => ({ text, state: "todo" });
+    const docsLanes = { lanes: [lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Crawl")] })] };
+    const expanded = () => headOf("project", "Docs")?.getAttribute("aria-expanded");
+    boot(docsLanes, { view: "todos", fold: ["todos:/r/Docs"] });
+    await wait();
+    const seen = [expanded()];
+    data.lanesError = true; rerender(); await wait(300);
+    seen.push(expanded());
+    data.lanesError = false; rerender(); await wait(300);
+    seen.push(expanded());
+    return { ok: seen.join("|") === "false|false|false", detail: JSON.stringify({ seen, fold: gFold() }) };
+  },
   async H310(kind = "side") {
     surface = SURFACES[kind];
     const realTimeout = window.setTimeout;

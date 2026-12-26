@@ -3398,8 +3398,7 @@ function todosImpl(ctx) {
   } = ctx();
   const groups = todoGroups(lanes);
   const view = groupView(groups, picked);
-  const complete = Array.isArray(lanes) && !error;
-  const everyGroup = complete ? todoGroups(lanes, { empty: true }) : null;
+  const everyGroup = Array.isArray(lanes) ? todoGroups(lanes, { empty: true }) : null;
   const fold = migrateFold(folded, "todos", everyGroup);
   const row = (t, l) => h(
     "li",
