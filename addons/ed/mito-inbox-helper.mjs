@@ -564,7 +564,7 @@ const CLOSER = { ")": "(", "]": "[", "}": "{", ">": "<" };
 const QUOTES = new Set(["`", '"', "'"]);
 const PROSE = new Set([".", ",", ";", ":", "!", "?"]);
 const KEY = /^[A-Za-z0-9_-]+:/;
-const ABS_START = /(?:^|[^A-Za-z0-9])[/\\~]/;
+const ABS_START = /(?:^|[^A-Za-z0-9.])(?:[/\\]|~(?![0-9]))/;
 const DRIVE_AT = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/;
 const UNSAFE_URL = ["/Users/", "/home/", "/private/", "/var/folders/"];
 const DEPTH = 16;
@@ -692,15 +692,18 @@ const urlSafe = (vs, homes) =>
       homes.some((h) => h.length > 1 && v.includes(h)),
   );
 
+const startsAt = (v, i) => "/\\".includes(v[i]) || (v[i] === "~" && !/[0-9]/.test(v[i + 1] ?? ""));
+
 function display(vs, ctx, found) {
   const v = vs[vs.length - 1];
-  const whole = /^(?:[/\\~]|[A-Za-z]:[\\/])/.test(v) && !/[=,;:"'`(\[{][/\\~]/.test(v);
+  const whole =
+    /^(?:[/\\]|~(?![0-9])|[A-Za-z]:[\\/])/.test(v) && !/[=,;:"'`(\[{](?:[/\\]|~(?![0-9]))/.test(v);
   if (whole) {
     const path = /^\\(?!\\)/.test(v) ? v.replace(/\\/g, "/") : v;
     return mark(found, showPath(path, ctx));
   }
   let at = v.length - 1;
-  while (at > 0 && !("/\\~".includes(v[at]) && !/[A-Za-z0-9]/.test(v[at - 1]))) at--;
+  while (at > 0 && !(startsAt(v, at) && !/[A-Za-z0-9.]/.test(v[at - 1]))) at--;
   return mark(found, outsideLast(v.slice(at)));
 }
 
