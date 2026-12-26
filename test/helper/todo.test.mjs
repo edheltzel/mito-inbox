@@ -2174,7 +2174,7 @@ const D44 = [
     { raw: "prop validation with file:line:column" },
   ],
   ["D-47: and/or stays unchanged", "and/or", { raw: "and/or" }],
-    // control: passes on parent
+  // control: passes on parent
   [
     "D-44: https with a path query stays whole",
     "https://e.test/?q=/tmp/a",
@@ -2239,12 +2239,20 @@ const rowFor = async (build) => {
 
 test("U12-40: a 64 KiB run of trailing periods after x stays linear", async () => {
   const { w, folder } = demoWorld();
-  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+  const feed = createTodoFeed({
+    home: w.home,
+    tuxedo: w.standin,
+    now: () => NOON,
+    timeZone: NY,
+  });
   w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
   await feed.refresh();
   let ms = Infinity;
   for (let attempt = 0; attempt < 3; attempt++) {
-    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " x" + ".".repeat(65535)]);
+    w.list(folder, [
+      "2026-12-01 Normal +demo id:ok",
+      "2026-12-01 T" + attempt + " x" + ".".repeat(65535),
+    ]);
     const start = performance.now();
     const snap = unpack(pack(await feed.refresh()));
     ms = Math.min(ms, performance.now() - start);
@@ -2254,7 +2262,9 @@ test("U12-40: a 64 KiB run of trailing periods after x stays linear", async () =
 });
 
 test("U12-41: wrapped paths after + and @ are scrubbed in raw", async () => {
-  const { item } = await rowFor(() => "+</Applications/Secret/doc> @</Applications/Secret/doc>");
+  const { item } = await rowFor(
+    () => "+</Applications/Secret/doc> @</Applications/Secret/doc>",
+  );
   assert.ok(item.raw.endsWith("+<…/doc> @<…/doc>"), item.raw);
   assert.ok(item.projects.includes("<…/doc>"));
   assert.ok(item.contexts.includes("<…/doc>"));
@@ -2289,7 +2299,12 @@ for (const value of ["~guest/secret/file", "x=~guest/secret/file"]) {
   });
 }
 
-for (const [open, close] of [["[", "]"], ["<", ">"], ["`", "`"], ["(", ")"]]) {
+for (const [open, close] of [
+  ["[", "]"],
+  ["<", ">"],
+  ["`", "`"],
+  ["(", ")"],
+]) {
   test("U12-45: wrapped clean URL " + open + close + " stays whole", async () => {
     const url = "https://e.test/?q=/tmp/a";
     const { item } = await rowFor(() => "note:" + open + url + close);
@@ -2303,11 +2318,16 @@ test("U12-46: decoding does not change non-path bytes", async () => {
   const { item } = await rowFor(() => "note:foo%20bar=/srv/test/one");
   assert.ok(!item.note.includes(" "), item.note);
   assert.ok(item.raw.endsWith("note:…/one"), item.raw);
-  assert.equal(item.raw.split(" ").length, "2026-12-01 N +demo id:n note:…/one".split(" ").length);
+  assert.equal(
+    item.raw.split(" ").length,
+    "2026-12-01 N +demo id:n note:…/one".split(" ").length,
+  );
 });
 
 test("U12-47: threshold and single-letter keys survive in raw", async () => {
-  const { item } = await rowFor(() => "t:/Applications/secret/doc u:/Applications/secret/other");
+  const { item } = await rowFor(
+    () => "t:/Applications/secret/doc u:/Applications/secret/other",
+  );
   assert.ok(item.raw.endsWith("t:…/doc u:…/other"), item.raw);
   assert.equal(item.t, "…/doc");
 });
@@ -2327,4 +2347,25 @@ test("U12-48: an encoded home or /Users/ path in an allowlisted URL is shortened
   assert.equal(other.item.noteOutside, true);
   const control = await rowFor(() => "note:https://e.test/?q=/tmp/a");
   assert.equal(control.item.note, "https://e.test/?q=/tmp/a");
+});
+
+test("D-47: a tilde before a digit is not a home path", async () => {
+  const text = "~20 ~17m, (~208MB ~10 about ~5/6";
+  const { item } = await tokenRow(text);
+  assert.ok(item.raw.endsWith(text), item.raw);
+  const named = await tokenRow("~guest/x ~/q/r");
+  assert.ok(named.item.raw.endsWith("…/x ~/q/r"), named.item.raw);
+});
+
+test("D-47: ./ and ../ are relative", async () => {
+  const text =
+    "./cmd/gap ./... ../.recall-rewrite-2026-10-17 (../.recall-rewrite-2026-10-17) ./a/../../Users/x";
+  const { item } = await tokenRow(text);
+  assert.ok(item.raw.endsWith(text), item.raw);
+});
+
+// control: passes on parent
+test("D-47: an absolute start after a relative prefix is still shortened", async () => {
+  const { item } = await tokenRow("./a,/Users/x ../b=/srv/c/d");
+  assert.ok(item.raw.endsWith("…/x …/d"), item.raw);
 });
