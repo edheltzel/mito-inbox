@@ -1,3 +1,4 @@
+import "./sandbox.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -1328,7 +1329,7 @@ const probeFindTuxedo = (w, PATH) => {
   );
   return spawnSync(process.execPath, [script], {
     cwd: w.root,
-    env: { PATH, HOME: w.home },
+    env: { PATH, HOME: w.home, MITO_TUXEDO_SANDBOX: process.env.MITO_TUXEDO_SANDBOX },
     encoding: "utf8",
   });
 };
@@ -1550,3 +1551,29 @@ test("U15-17: a fully tab-separated route keeps its name and fallback tag", asyn
   assert.equal(out.routes[0].name, "Demo");
   assert.equal(out.routes[0].tag, "Demo");
 });
+
+const REAL_TUXEDO = "/opt/homebrew/bin/tuxedo";
+test(
+  "U15-16: a global list renamed just before tuxedo starts is not recreated",
+  { skip: !existsSync("/usr/bin/sandbox-exec") || !existsSync(REAL_TUXEDO) },
+  async () => {
+    const w = world();
+    writeFileSync(join(w.home, "todo.txt"), "2026-12-01 keep me\n");
+    const mover = join(w.bin, "mover");
+    writeFileSync(
+      mover,
+      '#!/bin/sh\nmv "$TODO_FILE" "$TODO_FILE.saved"\nexec /usr/bin/sandbox-exec "$@"\n',
+    );
+    chmodSync(mover, 0o755);
+    const before = process.env.MITO_TUXEDO_SANDBOX;
+    process.env.MITO_TUXEDO_SANDBOX = mover;
+    try {
+      const out = await createDocs({ home: w.home, tuxedo: REAL_TUXEDO }).list();
+      assert.ok(out.error, "a vanished list is an error, not an empty listing");
+      assert.equal(existsSync(join(w.home, "todo.txt")), false);
+      assert.equal(readFileSync(join(w.home, "todo.txt.saved"), "utf8"), "2026-12-01 keep me\n");
+    } finally {
+      process.env.MITO_TUXEDO_SANDBOX = before;
+    }
+  },
+);

@@ -52,7 +52,34 @@ function findTuxedo() {
   return null;
 }
 
+export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+export const READ_ONLY_FAILED = "can't run tuxedo read-only";
+const DENY_WRITES = "(version 1)(allow default)(deny file-write*)";
+
+function readOnly(tuxedo, args) {
+  // MITO_TUXEDO_SANDBOX swaps the sandbox binary for tests and checks. It does not
+  // weaken the guarantee: findTuxedo resolves tuxedo from PATH, so whoever controls
+  // this environment already controls which tuxedo runs.
+  const sandbox = process.env.MITO_TUXEDO_SANDBOX || SANDBOX_EXEC;
+  try {
+    accessSync(tuxedo, constants.X_OK);
+  } catch {
+    return { error: "tuxedo not found" };
+  }
+  try {
+    accessSync(sandbox, constants.X_OK);
+  } catch {
+    return { error: READ_ONLY_FAILED };
+  }
+  return { file: sandbox, args: ["-p", DENY_WRITES, tuxedo, ...args] };
+}
+
+const sandboxRefused = (error, stderr) =>
+  error.code === 71 && /sandbox_apply|sandbox-exec:/.test(String(stderr));
+
 function runTuxedo(tuxedo, dir, args, timeout) {
+  const launch = readOnly(tuxedo, args);
+  if (launch.error) return Promise.resolve({ error: launch.error });
   return new Promise((done) => {
     let settled = false;
     const finish = (value) => {
@@ -62,8 +89,8 @@ function runTuxedo(tuxedo, dir, args, timeout) {
       done(value);
     };
     const child = execFile(
-      tuxedo,
-      args,
+      launch.file,
+      launch.args,
       {
         cwd: dir,
         env: {
@@ -73,8 +100,9 @@ function runTuxedo(tuxedo, dir, args, timeout) {
         },
         maxBuffer: 32 * 1024 * 1024,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (!error) return finish({ out: stdout });
+        if (sandboxRefused(error, stderr)) return finish({ error: READ_ONLY_FAILED });
         if (error.code === "ENOENT") return finish({ error: "tuxedo not found" });
         finish({ error: "tuxedo failed" });
       },
