@@ -1,0 +1,48 @@
+{
+  "helper": {
+    "file": "mito-inbox-helper.mjs",
+    "runner": "bun",
+    "port": 48792
+  },
+  "var": {
+    "name": "ED_ADDONS",
+    "label": "Ed add-ons",
+    "hint": "Add-ons this install runs. Change them by installing again: npm run install:morph -- --ed --with todo,docs,muse"
+  },
+  "addons": {
+    "todo": {
+      "pulses": [
+        {
+          "id": "todo",
+          "url": "http://127.0.0.1:48792/todo",
+          "every": 15,
+          "limit": 400,
+          "paint": false,
+          "map": {
+            "text": "{{id}}"
+          }
+        }
+      ]
+    },
+    "docs": {
+      "pulses": [
+        {
+          "id": "docs",
+          "url": "http://127.0.0.1:48792/docs",
+          "every": 15,
+          "limit": 400,
+          "paint": false,
+          "map": {
+            "text": "{{id}}"
+          }
+        }
+      ]
+    },
+    "muse": {
+      "requires": [
+        "docs"
+      ],
+      "pulses": []
+    }
+  }
+}

@@ -25,3 +25,22 @@ Mito mode is the name for turning on all three board features (`BOARD_NOTES`, `R
 ## Settings inside the inbox
 
 Settings (in the side menu) holds layout (Focus or Split), top bar (quick filters or needs-you strip), Action buttons (Text only, Icons and text, Icons only), relative times, hiding quiet lanes, and showing failed and stopped lanes under Updates (off by default). These are saved in the panel's state, per project. Settings also shows what a reply sends to your agent.
+
+## Ed's install preset
+
+The public build has no helper and runs nothing beyond the Inbox's own Git, sessions and tabs pulses. Ed's add-ons are an install-time preset of the same morph. Source is in `addons/ed/` and is never packed. `npm run build` also writes an Ed bundle to the git-ignored `dist/ed/`.
+
+| Command | Add-ons on | Helper |
+|---|---|---|
+| `node scripts/install.mjs` | none | not declared |
+| `node scripts/install.mjs --mito-mode` | none | not declared |
+| `node scripts/install.mjs --ed` | none | not declared |
+| `node scripts/install.mjs --ed --with todo` | todo | declared, started with `todo` |
+| `node scripts/install.mjs --ed --with todo,docs,muse` | those named | declared, started with `todo docs muse` |
+
+- `--with` takes `todo`, `docs`, `muse`, comma separated. It implies `--ed`. An unknown name, an empty list, or `muse` without `docs` stops the install before anything is written.
+- Pulses are added only for named add-ons, and the helper's `run` line carries the same names as plain arguments. With no names the helper exits.
+- A plain install over an Ed install removes the helper file and writes the public manifest again.
+- `--ed` adds the variable `ED_ADDONS`, which lists the add-ons that install runs (`none` when empty). To change them, install again with the command above. The public manifest never has an `ED_` variable.
+- `npm run check` runs `scripts/check-public.mjs`, which fails if the public manifest has a `helper`, a `127.0.0.1` URL or an `ED_` variable, or if the public bundle contains `tuxedo`, `Muse` or the helper port.
+- Settings does not yet list the add-ons that are on. That needs view code in `src/home.mjs`; it can read `ED_ADDONS` from the variables.

@@ -8,7 +8,7 @@
   "scripts": {
     "test": "sh test/run.sh",
     "build": "node scripts/build.mjs",
-    "check": "node scripts/check-size.mjs && node scripts/check-docs.mjs && node scripts/check-install.mjs",
+    "check": "node scripts/check-size.mjs && node scripts/check-docs.mjs && node scripts/check-public.mjs && node scripts/check-install.mjs",
     "test:clean": "sh test/run.sh clean",
     "install:morph": "node scripts/install.mjs",
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
