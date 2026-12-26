@@ -1,16 +1,20 @@
-import { copyFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "./bundle.mjs";
+import { replaceFiles } from "./replace-files.mjs";
 
 const HELPER_FILE = "mito-inbox-helper.mjs";
 const OWNED = { dist: ["dist"], test: ["test", "out"] };
 
 export async function stageEd(dir) {
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "mito-home.mjs"), await bundle({ ed: true }));
-  for (const file of ["manifest.json", HELPER_FILE])
-    copyFileSync(join("addons/ed", file), join(dir, file));
+  replaceFiles(dir, [
+    ["mito-home.mjs", await bundle({ ed: true })],
+    ...["manifest.json", HELPER_FILE].map((file) => [
+      file,
+      readFileSync(join("addons/ed", file)),
+    ]),
+  ]);
 }
 
 export async function stageOwned(
@@ -19,7 +23,7 @@ export async function stageOwned(
 ) {
   if (!OWNED[name])
     throw new Error("stage-ed stages only: " + Object.keys(OWNED).join(", "));
-  const repo = realpathSync(root);
+  const repo = realpathSync.native(root);
   let at = repo;
   for (const part of [...OWNED[name], "ed"]) {
     at = join(at, part);
@@ -34,7 +38,7 @@ export async function stageOwned(
       throw new Error(
         at + " is a symlink; staging writes only to real folders inside the repo",
       );
-    if (!realpathSync(at).startsWith(repo + sep))
+    if (!realpathSync.native(at).startsWith(repo + sep))
       throw new Error(at + " is outside the repo");
   }
   await stageEd(join(repo, ...OWNED[name], "ed"));

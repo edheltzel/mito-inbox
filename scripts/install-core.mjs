@@ -60,7 +60,7 @@ function destination(path) {
       continue;
     }
     try {
-      current = realpathSync(next);
+      current = realpathSync.native(next);
     } catch (error) {
       throw new Error(
         error.code === "ENOENT"
@@ -239,7 +239,7 @@ export function install(
     try {
       const now = statSync(pinned.real);
       same =
-        realpathSync(pinned.real) === pinned.real &&
+        realpathSync.native(pinned.real) === pinned.real &&
         now.dev === pinned.dev &&
         now.ino === pinned.ino;
     } catch {}
@@ -258,7 +258,7 @@ export function install(
   try {
     io.mkdirSync(dir, { recursive: true });
     guard();
-    root = realpathSync(dir);
+    root = realpathSync.native(dir);
     const made = statSync(root);
     pinned = { real: root, dev: made.dev, ino: made.ino };
     at("validated");

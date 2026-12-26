@@ -4,6 +4,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -1295,6 +1296,66 @@ for (const [label, link] of [
     "a helper file that is a symlink is not removed by a plain install",
     /symlink|regular file/.test(message) &&
       lstatSync(join(dest, "mito-inbox-helper.mjs")).isSymbolicLink(),
+  );
+}
+for (const name of ["dist", "test"]) {
+  const repo = realpathSync(tmp("stage-links"));
+  const outputs =
+    name === "dist" ? join(repo, "dist", "ed") : join(repo, "test", "out", "ed");
+  mkdirSync(outputs, { recursive: true });
+  const outside = realpathSync(tmp("stage-sentinel"));
+  const soft = join(outside, "soft.txt");
+  const hard = join(outside, "hard.txt");
+  writeFileSync(soft, "SOFT SENTINEL");
+  writeFileSync(hard, "HARD SENTINEL");
+  symlinkSync(soft, join(outputs, "mito-home.mjs"));
+  linkSync(hard, join(outputs, "manifest.json"));
+  const stage = await import("./stage-ed.mjs");
+  let message = "";
+  try {
+    await stage.stageOwned(name, { root: repo });
+  } catch (error) {
+    message = error.message;
+  }
+  const info = (file) => lstatSync(join(outputs, file));
+  expect(
+    "staging " +
+      name +
+      " over a symlinked and a hard-linked output keeps the other files' bytes",
+    message === "" &&
+      readFileSync(soft, "utf8") === "SOFT SENTINEL" &&
+      readFileSync(hard, "utf8") === "HARD SENTINEL",
+  );
+  expect(
+    "the " + name + " outputs end up as regular files with the new content",
+    info("mito-home.mjs").isFile() &&
+      !info("mito-home.mjs").isSymbolicLink() &&
+      info("manifest.json").isFile() &&
+      info("manifest.json").nlink === 1 &&
+      read(outputs, "mito-home.mjs") ===
+        (await (await import("./bundle.mjs")).bundle({ ed: true })) &&
+      JSON.parse(read(outputs, "manifest.json")).helper.runner === "bun",
+  );
+  expect(
+    "no staging folder is left in the " + name + " output",
+    readdirSync(outputs).every((n) => !n.startsWith(".stage-")),
+  );
+}
+{
+  const home = realpathSync(tmp("two-links"));
+  mkdirSync(join(home, "a", "inbox"), { recursive: true });
+  writeFileSync(join(home, "a", "inbox", "keep.txt"), "a/inbox is not the target");
+  mkdirSync(join(home, "b", "sub"), { recursive: true });
+  mkdirSync(join(home, "b", "inbox"));
+  symlinkSync("../b/sub", join(home, "a", "jump"));
+  symlinkSync("jump/../inbox", join(home, "a", "pick"));
+  const aBefore = tree(join(home, "a", "inbox"));
+  run(["--dir", join(home, "a", "pick"), "--ed"], { edSource: edFrom });
+  expect(
+    "a link whose target text contains jump/../inbox is walked as the OS does: only b/inbox changes",
+    existsSync(join(home, "b", "inbox", "mito-home.mjs")) &&
+      tree(join(home, "a", "inbox")) === aBefore &&
+      !existsSync(join(home, "a", "inbox", "mito-home.mjs")),
   );
 }
 {
