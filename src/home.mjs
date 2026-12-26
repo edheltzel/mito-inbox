@@ -50,6 +50,7 @@ import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { laterImpl, switcherImpl } from "./ui/shell.mjs";
 import { todosImpl } from "./ui/todos.mjs";
+import { todoGroups } from "./todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
 
 export default ({ h, hooks, icon, tokens }) =>
@@ -1880,6 +1881,13 @@ export default ({ h, hooks, icon, tokens }) =>
     const view = cell.state.view || "inbox";
     const rowFor = (id) =>
       allConvos.flatMap((t) => t.messages).find((m) => m.id === id && !m.receipt);
+    const missingStale =
+      !!todoMissing &&
+      (!!rowFor(todoMissing) ||
+        !todoGroups(lanes.data?.lanes).some((p) => p.lanes.some((l) => l.id === todoMissing)));
+    hooks.useEffect(() => {
+      if (missingStale) setTodoMissing("");
+    }, [missingStale]);
     return h(
       "div",
       { "data-mito-home": "", "data-view": view },

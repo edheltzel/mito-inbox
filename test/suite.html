@@ -2254,6 +2254,33 @@ const S = {
     const opened = state.view === "inbox" && !!document.querySelector(".reader") && document.querySelector(".reader").textContent.includes("Later lane");
     return { ok: shown && gone && opened, detail: JSON.stringify({ shown, gone, opened, view: state.view }) };
   },
+  async T18() {
+    const mk = () => [
+      lane({ tabId: "TM", label: "Asking lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t18", question: "Pick one?" } }),
+      lane({ tabId: "TN", label: "Gone lane", checkout: "/r/Shop", phase: "running", archived: true, todos: [{ text: "Gone task", state: "todo" }] }),
+    ];
+    const note = () => document.querySelector(".todosView .todoNote");
+    const empty = () => /No lane has tasks/.test(document.querySelector(".todosView")?.textContent || "");
+    boot({ lanes: mk() });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Gone task");
+    const shown = !!note();
+    data.lanes.lanes[1].archived = false; rerender(); await wait(700);
+    const hid = !note();
+    data.lanes.lanes = [data.lanes.lanes[0]]; rerender(); await wait(700);
+    const quiet = !note() && empty();
+    boot({ lanes: mk() });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Gone task");
+    const again = !!note();
+    data.lanes.lanes = [data.lanes.lanes[0]]; rerender(); await wait(700);
+    const dropped = !note();
+    data.lanes.lanes = mk(); rerender(); await wait(700);
+    const stayed = !note();
+    return { ok: shown && hid && quiet && again && dropped && stayed, detail: JSON.stringify({ shown, hid, quiet, again, dropped, stayed }) };
+  },
   async T15() {
     boot({ lanes: [lane({ tabId: "TH", label: "Focus lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t15", question: "Focus?" }, todos: [{ text: "First", state: "todo" }] })] });
     await wait();
