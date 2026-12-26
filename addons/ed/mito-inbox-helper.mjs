@@ -2086,18 +2086,6 @@ if (isMain && process.argv[2] === LIFELINE) {
       if (req.method !== "GET") return send(405);
       if (!hostOk(req, port)) return send(403);
       if (crossSite(req)) return send(403);
-        if (feed && pathname === "/todo") {
-          const chunks = pack(
-            new URL(req.url, "http://127.0.0.1").searchParams.get("refresh") === "1"
-              ? await feed.refresh()
-              : await feed.current(),
-          );
-          res.writeHead(200, JSON_HEADERS);
-          res.write("[");
-          chunks.forEach((chunk, i) => res.write((i ? "," : "") + JSON.stringify(chunk)));
-          return res.end("]");
-        }
-      if (docs && pathname === "/docs") return send(200, packDocs(await docs.snapshot()));
       if (feed && pathname === "/todo") {
         const chunks = pack(
           new URL(req.url, "http://127.0.0.1").searchParams.get("refresh") === "1"
