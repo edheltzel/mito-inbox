@@ -45,9 +45,13 @@ export function changes(before, after) {
   return found;
 }
 
+// SIGKILL cannot be handled in this process; only an outside supervisor could report it.
 export function watchCanary(home = accountHome()) {
   const before = snapshot(home);
-  process.on("exit", () => {
+  let reported = false;
+  const report = () => {
+    if (reported) return;
+    reported = true;
     const found = changes(before, snapshot(home));
     if (!found.length) return;
     console.error(
@@ -57,5 +61,14 @@ export function watchCanary(home = accountHome()) {
         found.join("\n  "),
     );
     process.exitCode = 1;
-  });
+  };
+  process.on("exit", report);
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ])
+    process.on(signal, () => {
+      report();
+      process.exit(code);
+    });
 }

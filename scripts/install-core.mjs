@@ -17,8 +17,12 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 const KNOWN = ["todo", "docs", "muse"];
 
+// Threat model: these guards stop accidental writes to the wrong place (a bad --dir, a
+// fall-back to the default folder, a symlink alias, a case alias). They do not defend
+// against a hostile process racing the installer.
+
 function canonical(path) {
-  let rest = [];
+  const rest = [];
   let base = resolve(path);
   while (!existsSync(base) && dirname(base) !== base) {
     rest.unshift(basename(base));
@@ -27,13 +31,36 @@ function canonical(path) {
   return join(realpathSync(base), ...rest);
 }
 
-function sameFolder(a, b) {
-  if (canonical(a) === canonical(b)) return true;
-  if (!existsSync(a) || !existsSync(b)) return false;
+function sameIdentity(a, b) {
   const x = statSync(a);
   const y = statSync(b);
   return x.dev === y.dev && x.ino === y.ino;
 }
+
+function caseInsensitive(path) {
+  let at = resolve(path);
+  while (!existsSync(at) && dirname(at) !== at) at = dirname(at);
+  for (; ; at = dirname(at)) {
+    const name = basename(at);
+    const swapped = name === name.toLowerCase() ? name.toUpperCase() : name.toLowerCase();
+    if (swapped !== name) {
+      const twin = join(dirname(at), swapped);
+      return existsSync(twin) && sameIdentity(at, twin);
+    }
+    if (dirname(at) === at) return false;
+  }
+}
+
+function key(path) {
+  const real = canonical(path);
+  return caseInsensitive(path) ? real.toLowerCase() : real;
+}
+
+function sameFolder(a, b) {
+  if (key(a) === key(b)) return true;
+  return existsSync(a) && existsSync(b) && sameIdentity(a, b);
+}
+
 const HELPER_FILE = "mito-inbox-helper.mjs";
 const PLACEHOLDER = '"@@MITO_ED_ADDONS@@"';
 const FLAGS = new Set(["--ed", "--mito-mode"]);
@@ -63,6 +90,7 @@ export function install(
     fs: overrides = {},
     env = process.env,
     tty = Boolean(process.stdin.isTTY),
+    hooks = {},
   } = {},
 ) {
   const io = {
@@ -94,22 +122,25 @@ export function install(
   const home = env.HOME || homedir();
   const defaultDir = join(home, ".empryo", "morphs");
   const dir = given.get("--dir") || defaultDir;
-  if ("EMPRYO_TMP" in env) {
-    const parts = canonical(dir).split(sep);
-    const underTmp = parts.some(
-      (part, i) => part === ".empryo" && parts[i + 1] === "tmp" && i + 2 < parts.length,
-    );
-    if (!given.has("--dir") || !underTmp)
-      stop(
-        "inside an Empryo lane, pass --dir <folder under .empryo/tmp>; the default folder is not touched from a lane",
+  const guard = () => {
+    if ("EMPRYO_TMP" in env) {
+      const parts = key(dir).split(sep);
+      const underTmp = parts.some(
+        (part, i) => part === ".empryo" && parts[i + 1] === "tmp" && i + 2 < parts.length,
       );
-  } else if (!tty && sameFolder(dir, defaultDir)) {
-    stop(
-      "with no terminal, pass --dir; the default folder " +
-        defaultDir +
-        " is only installed into from a terminal",
-    );
-  }
+      if (!given.has("--dir") || !underTmp)
+        stop(
+          "inside an Empryo lane, pass --dir <folder under .empryo/tmp>; the default folder is not touched from a lane",
+        );
+    } else if (!tty && sameFolder(dir, defaultDir)) {
+      stop(
+        "with no terminal, pass --dir; the default folder " +
+          defaultDir +
+          " is only installed into from a terminal",
+      );
+    }
+  };
+  guard();
   const source = ed ? edSource : ".";
   const required = [
     "mito-home.mjs",
@@ -153,24 +184,49 @@ export function install(
 
   const madeDir = !existsSync(dir);
   const token = () => (io.token ? io.token() : randomBytes(6).toString("hex"));
-  const staged = files.map(([name, data]) => ({
-    name,
-    data,
-    temp: join(dir, "." + name + "." + token() + ".tmp"),
-    created: false,
-  }));
+  let root = dir;
+  let pinned = null;
+  const checkPinned = () => {
+    let same = false;
+    try {
+      const now = statSync(pinned.real);
+      same =
+        realpathSync(pinned.real) === pinned.real &&
+        now.dev === pinned.dev &&
+        now.ino === pinned.ino;
+    } catch {}
+    if (!same)
+      throw new Error("the destination changed while installing: " + pinned.real);
+  };
+  const at = (step) => {
+    hooks.at?.(step);
+    if (pinned) checkPinned();
+  };
+  let staged = [];
   const before = new Set();
   const changed = new Set();
   let vault;
   let failure = null;
   try {
     io.mkdirSync(dir, { recursive: true });
-    vault = io.mkdtempSync(join(dirname(dir), ".mito-install-"));
+    guard();
+    root = realpathSync(dir);
+    const made = statSync(root);
+    pinned = { real: root, dev: made.dev, ino: made.ino };
+    at("validated");
+    vault = io.mkdtempSync(join(dirname(root), ".mito-install-"));
     for (const name of touched)
-      if (existsSync(join(dir, name))) {
-        io.copyFileSync(join(dir, name), join(vault, name));
+      if (existsSync(join(root, name))) {
+        io.copyFileSync(join(root, name), join(vault, name));
         before.add(name);
       }
+    staged = files.map(([name, data]) => ({
+      name,
+      data,
+      temp: join(root, "." + name + "." + token() + ".tmp"),
+      created: false,
+    }));
+    at("before-stage");
     for (const item of staged) {
       try {
         io.writeFileSync(item.temp, item.data, { flag: "wx" });
@@ -181,12 +237,14 @@ export function install(
       }
     }
     for (const { name, temp } of staged) {
+      at("before-rename:" + name);
       changed.add(name);
-      io.renameSync(temp, join(dir, name));
+      io.renameSync(temp, join(root, name));
     }
     for (const name of removed) {
+      at("before-remove:" + name);
       changed.add(name);
-      io.rmSync(join(dir, name), { force: true });
+      io.rmSync(join(root, name), { force: true });
     }
   } catch (error) {
     failure = error;
@@ -197,8 +255,9 @@ export function install(
   if (failure)
     for (const name of changed) {
       try {
-        if (before.has(name)) io.copyFileSync(join(vault, name), join(dir, name));
-        else io.rmSync(join(dir, name), { force: true });
+        checkPinned();
+        if (before.has(name)) io.copyFileSync(join(vault, name), join(root, name));
+        else io.rmSync(join(root, name), { force: true });
       } catch (error) {
         rollbackErrors.push(name + ": " + error.message);
       }
@@ -206,6 +265,7 @@ export function install(
   for (const { temp, created } of staged) {
     if (!created) continue;
     try {
+      if (pinned) checkPinned();
       io.rmSync(temp, { force: true });
     } catch (error) {
       notes.push("could not remove " + temp + ": " + error.message);
@@ -221,7 +281,8 @@ export function install(
   }
   if (failure && madeDir && !keepVault) {
     try {
-      io.rmdirSync(dir);
+      if (pinned) checkPinned();
+      io.rmdirSync(root);
     } catch (error) {
       if (error.code !== "ENOENT")
         notes.push("could not remove " + dir + ": " + error.message);

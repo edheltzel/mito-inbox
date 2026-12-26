@@ -15,6 +15,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { once } from "node:events";
 import { createConnection, createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
@@ -925,6 +926,74 @@ for (const empty of ["", "   "]) {
     );
     rmSync(join(live, "mito-home.json"), { force: true });
   }
+  {
+    const swapTests = [
+      ["after validation", "validated"],
+      ["just before a rename", "before-rename:mito-home.json"],
+    ];
+    for (const [label, step] of swapTests) {
+      const area = join(tmp("pin"), ".empryo", "tmp", "u11");
+      mkdirSync(area, { recursive: true });
+      const dest = join(area, "dest");
+      const outside = tmp("pin-outside");
+      let message = "";
+      let swapped = false;
+      try {
+        run(["--dir", dest, "--ed"], {
+          edSource: edFrom,
+          env: lane,
+          hooks: {
+            at: (name) => {
+              if (name !== step || swapped) return;
+              swapped = true;
+              renameSync(dest, dest + "-moved");
+              symlinkSync(outside, dest);
+            },
+          },
+        });
+      } catch (error) {
+        message = error.message;
+      }
+      expect(
+        "a destination swapped for a symlink " + label + " aborts",
+        swapped && /destination changed/.test(message),
+      );
+      expect(
+        "nothing was written through the swapped symlink " + label,
+        readdirSync(outside).length === 0,
+      );
+    }
+  }
+  {
+    const base = tmp("case-home");
+    mkdirSync(join(base, ".empryo"), { recursive: true });
+    const upper = join(base, ".empryo", "Morphs");
+    const insensitive = existsSync(join(base, ".EMPRYO"));
+    const refusedUpper = (() => {
+      try {
+        run(["--dir", upper, "--ed"], {
+          edSource: edFrom,
+          env: { ...hostEnv, HOME: base },
+          tty: false,
+        });
+        return false;
+      } catch {
+        return true;
+      }
+    })();
+    console.log(
+      "     volume of the temp folder is case-" +
+        (insensitive ? "insensitive" : "sensitive"),
+    );
+    expect(
+      "a case alias of the default folder is refused and not created (case-insensitive volumes)",
+      insensitive
+        ? refusedUpper &&
+            !existsSync(join(base, ".empryo", "morphs")) &&
+            !existsSync(upper)
+        : true,
+    );
+  }
   run(["--ed"], { edSource: edFrom, env: hostEnv, tty: true });
   expect(
     "from a terminal the default install lands in the sandbox HOME, not the real one",
@@ -1205,5 +1274,40 @@ expect("check-public fails on the Ed build's inputs", !guard(pub, "", edInputs))
       /boom/.test(String(result.stderr)) &&
       /mito-home\.json: content changed/.test(String(result.stderr)),
   );
+}
+{
+  const fake = tmp("canary-signal");
+  mkdirSync(join(fake, ".empryo", "morphs"), { recursive: true });
+  const watched = join(fake, ".empryo", "morphs", "mito-home.mjs");
+  writeFileSync(watched, "one");
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ]) {
+    writeFileSync(watched, "one");
+    const child = spawn(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `import { watchCanary } from "./scripts/fixtures/canary.mjs"; import { writeFileSync } from "node:fs"; watchCanary(${JSON.stringify(fake)}); writeFileSync(${JSON.stringify(watched)}, "two"); console.log("ready"); setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => {
+      out += d;
+      if (out.includes("ready")) child.kill(signal);
+    });
+    child.stderr.on("data", (d) => (err += d));
+    const [status] = await once(child, "exit");
+    expect(
+      signal + " still prints the canary report and exits " + code,
+      status === code &&
+        /mito-home\.mjs: content changed/.test(err) &&
+        err.split("CANARY:").length === 2,
+    );
+  }
 }
 process.exit(failed ? 1 : 0);
