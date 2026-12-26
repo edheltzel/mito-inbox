@@ -55,40 +55,45 @@ function findTuxedo() {
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 export const READ_ONLY_FAILED = "can't run tuxedo read-only";
 const DENY_WRITES = "(version 1)(allow default)(deny file-write*)";
+const ENTERED = "mito-sandbox-entered";
+const SANDBOX_KEY = Symbol.for("mito.tuxedo.sandbox");
+
+export function injectSandbox(path) {
+  globalThis[SANDBOX_KEY] = path || undefined;
+}
 
 function readOnly(tuxedo, args) {
-  // MITO_TUXEDO_SANDBOX swaps the sandbox binary for tests and checks. It does not
-  // weaken the guarantee: findTuxedo resolves tuxedo from PATH, so whoever controls
-  // this environment already controls which tuxedo runs.
-  const sandbox = process.env.MITO_TUXEDO_SANDBOX || SANDBOX_EXEC;
+  const sandboxExec = globalThis[SANDBOX_KEY] || SANDBOX_EXEC;
   try {
     accessSync(tuxedo, constants.X_OK);
   } catch {
     return { error: "tuxedo not found" };
   }
   try {
-    accessSync(sandbox, constants.X_OK);
+    accessSync(sandboxExec, constants.X_OK);
   } catch {
     return { error: READ_ONLY_FAILED };
   }
-  return { file: sandbox, args: ["-p", DENY_WRITES, tuxedo, ...args] };
+  return {
+    file: sandboxExec,
+    args: [
+      "-p",
+      DENY_WRITES,
+      "/bin/sh",
+      "-c",
+      'printf "%s\\n" "$0"; exec "$@"',
+      ENTERED,
+      tuxedo,
+      ...args,
+    ],
+  };
 }
-
-const sandboxRefused = (error, stderr) =>
-  error.code === 71 && /sandbox_apply|sandbox-exec:/.test(String(stderr));
 
 function runTuxedo(tuxedo, dir, args, timeout) {
   const launch = readOnly(tuxedo, args);
   if (launch.error) return Promise.resolve({ error: launch.error });
   return new Promise((done) => {
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      done(value);
-    };
-    const child = execFile(
+    execFile(
       launch.file,
       launch.args,
       {
@@ -97,20 +102,20 @@ function runTuxedo(tuxedo, dir, args, timeout) {
           ...process.env,
           TODO_FILE: join(dir, "todo.txt"),
           DONE_FILE: join(dir, "done.txt"),
+          TUXEDO_NO_UPDATE_CHECK: "1",
         },
+        timeout,
+        killSignal: "SIGKILL",
         maxBuffer: 32 * 1024 * 1024,
       },
-      (error, stdout, stderr) => {
-        if (!error) return finish({ out: stdout });
-        if (sandboxRefused(error, stderr)) return finish({ error: READ_ONLY_FAILED });
-        if (error.code === "ENOENT") return finish({ error: "tuxedo not found" });
-        finish({ error: "tuxedo failed" });
+      (error, stdout) => {
+        if (error?.killed) return done({ error: "tuxedo timed out" });
+        const text = String(stdout ?? "");
+        if (!text.startsWith(ENTERED + "\n")) return done({ error: READ_ONLY_FAILED });
+        if (error) return done({ error: "tuxedo failed" });
+        done({ out: text.slice(ENTERED.length + 1) });
       },
     );
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      finish({ error: "tuxedo timed out" });
-    }, timeout);
   });
 }
 

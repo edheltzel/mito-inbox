@@ -1,4 +1,4 @@
-import "./sandbox.mjs";
+import { PASSTHROUGH } from "./sandbox.mjs";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -22,7 +22,11 @@ import { join } from "node:path";
 import { request, createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { spawn, spawnSync } from "node:child_process";
-import { readRoutes, createDocs } from "../../addons/ed/mito-inbox-helper.mjs";
+import {
+  readRoutes,
+  createDocs,
+  injectSandbox,
+} from "../../addons/ed/mito-inbox-helper.mjs";
 
 const worlds = [];
 const children = new Set();
@@ -1329,7 +1333,12 @@ const probeFindTuxedo = (w, PATH) => {
   );
   return spawnSync(process.execPath, [script], {
     cwd: w.root,
-    env: { PATH, HOME: w.home, MITO_TUXEDO_SANDBOX: process.env.MITO_TUXEDO_SANDBOX },
+    env: {
+      PATH,
+      HOME: w.home,
+      NODE_OPTIONS: process.env.NODE_OPTIONS,
+      MITO_TEST_PASSTHROUGH: process.env.MITO_TEST_PASSTHROUGH,
+    },
     encoding: "utf8",
   });
 };
@@ -1502,10 +1511,7 @@ test("server: a duplicate Host header is refused with 403 and the exports behave
 });
 
 test("U12-11: a missing or non-file global list is never created and tuxedo is never launched", async () => {
-  for (const make of [
-    () => {},
-    (home) => mkdirSync(join(home, "todo.txt")),
-  ]) {
+  for (const make of [() => {}, (home) => mkdirSync(join(home, "todo.txt"))]) {
     const w = world();
     rmSync(join(w.home, "todo.txt"));
     rmSync(join(w.home, "done.txt"));
@@ -1565,15 +1571,17 @@ test(
       '#!/bin/sh\nmv "$TODO_FILE" "$TODO_FILE.saved"\nexec /usr/bin/sandbox-exec "$@"\n',
     );
     chmodSync(mover, 0o755);
-    const before = process.env.MITO_TUXEDO_SANDBOX;
-    process.env.MITO_TUXEDO_SANDBOX = mover;
+    injectSandbox(mover);
     try {
       const out = await createDocs({ home: w.home, tuxedo: REAL_TUXEDO }).list();
       assert.ok(out.error, "a vanished list is an error, not an empty listing");
       assert.equal(existsSync(join(w.home, "todo.txt")), false);
-      assert.equal(readFileSync(join(w.home, "todo.txt.saved"), "utf8"), "2026-12-01 keep me\n");
+      assert.equal(
+        readFileSync(join(w.home, "todo.txt.saved"), "utf8"),
+        "2026-12-01 keep me\n",
+      );
     } finally {
-      process.env.MITO_TUXEDO_SANDBOX = before;
+      injectSandbox(PASSTHROUGH);
     }
   },
 );

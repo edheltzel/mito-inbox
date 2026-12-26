@@ -91,11 +91,11 @@ writeFileSync(planFile, "# plan\n");
 const bin = tmp("bin");
 const calls = join(bin, "calls.log");
 const probeLog = join(bin, "probe.log");
-writeFileSync(join(bin, "tuxedo"), '#!/bin/sh\necho "$@" >> "' + calls + '"\n');
+writeFileSync(
+  join(bin, "tuxedo"),
+  '#!/bin/sh\n{ echo "$@" >> "' + calls + '"; } 2>/dev/null\necho "[]"\n',
+);
 chmodSync(join(bin, "tuxedo"), 0o755);
-writeFileSync(join(bin, "sandbox-exec"), '#!/bin/sh\nshift 2\nexec "$@"\n');
-chmodSync(join(bin, "sandbox-exec"), 0o755);
-process.env.MITO_TUXEDO_SANDBOX = join(bin, "sandbox-exec");
 const probe = resolve("scripts/fixtures/probe.mjs");
 const loader = resolve("scripts/fixtures/load-bundle.mjs");
 const isolated = {
