@@ -7,6 +7,7 @@ import * as hooks from "preact/hooks";
 import mod from "../mito-home.mjs";
 import baseMod from "./out/base-2.0.1.mjs";
 import { useSync } from "../src/sync.mjs";
+import { foldKey } from "../src/grouping.mjs";
 import { v14, v15, v16 } from "./fixtures/states.mjs";
 import manifest from "../mito-home.json" with { type: "json" };
 const findCss = (o) => { for (const [k, v] of Object.entries(o)) { if (k === "css" && typeof v === "string") return v; if (v && typeof v === "object") { const r = findCss(v); if (r) return r; } } return ""; };
@@ -53,6 +54,18 @@ const rows = () => [...document.querySelectorAll(".mail.thread")].map((b) => ({ 
 const byText = (sel, text) => [...document.querySelectorAll(sel)].find((n) => n.textContent.includes(text));
 const click = async (sel, text) => { const n = text ? byText(sel, text) : document.querySelector(sel); if (!n) throw new Error("missing " + sel + " " + (text || "")); n.click(); await wait(); };
 const back = async () => { await click(".reader header button", "Back"); };
+const gfx = () => { const t = (text, state) => ({ text, state }); return { lanes: [
+  lane({ tabId: "GA", label: "Cart lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart", "done"), t("Wire tax", "doing"), t("Await legal", "blocked"), t("Write docs", "todo"), t("Old note", "done")] }),
+  lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Index pages", "in_progress"), t("Crawl", "pending"), t("Ranking", "complete")] }),
+  lane({ tabId: "GC", label: "Facets lane", checkout: "/r/Shop", phase: "running", todos: [t("Add facet", "todo")] }),
+] }; };
+const headOf = (level, text) => [...document.querySelectorAll('.todosView .heading[data-level="' + level + '"]')].find((b) => b.textContent.trim().startsWith(text));
+const gLabel = (b) => b.firstChild.textContent.trim() + " " + b.querySelector(".count").textContent;
+const gCount = (b) => Number(b.querySelector(".count").textContent);
+const gFold = () => state.fold.filter((k) => k.startsWith("todos:"));
+const gText = () => document.querySelector(".todosView")?.textContent || "";
+const gRows = () => [...document.querySelectorAll(".todosView .todoRow")].map((r) => r.querySelector(".todoState").textContent + ":" + r.querySelector(".todoText").textContent);
+const rowsFirst = () => gRows().join("|") === "Doing:Index pages|To do:Crawl|Doing:Wire tax|Blocked:Await legal|To do:Write docs|To do:Add facet";
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
 const failedLane = (id, o = {}) => lane({ tabId: id, label: "Broken lane " + id, checkout: "/r/App", phase: "failed", group: "failed", lastError: "boom", lastActivityAt: now - 3 * m, outcome: { kind: "failed", at: now - 3 * m, line: "boom" }, ...o });
 const stoppedLane = (id, o = {}) => lane({ tabId: id, label: "Halted lane " + id, checkout: "/r/App", phase: "idle", group: "idle", lastActivityAt: now - 4 * m, outcome: { kind: "stopped", at: now - 4 * m, line: "halted by user" }, ...o });
@@ -2227,8 +2240,11 @@ const S = {
     const rowsOf = (name) => [...(([...document.querySelectorAll(".todoProject")].find((p) => p.getAttribute("aria-label") === name))?.querySelectorAll(".todoRow") || [])].map((r) => r.querySelector(".todoState").textContent + ":" + r.querySelector(".todoText").textContent);
     const rows = rowsOf("Shop");
     const docRows = rowsOf("Docs");
-    const want = ["Doing:Wire tax", "Blocked:Await legal", "To do:Write docs", "To do:Odd one", "Done:Ship cart"];
-    return { ok: projects.join() === "Docs,Shop" && rows.join("|") === want.join("|") && docRows.join() === "Doing:Index pages" && state.view === "todos", detail: JSON.stringify({ projects, rows, docRows }) };
+    const want = ["Doing:Wire tax", "Blocked:Await legal", "To do:Write docs", "To do:Odd one"];
+    const toggle = [...document.querySelectorAll(".todoProject")].find((p) => p.getAttribute("aria-label") === "Shop").querySelector('.heading[data-level="done"]');
+    toggle.click(); await wait();
+    const withDone = rowsOf("Shop");
+    return { ok: projects.join() === "Docs,Shop" && rows.join("|") === want.join("|") && docRows.join() === "Doing:Index pages" && state.view === "todos" && withDone.join("|") === [...want, "Done:Ship cart"].join("|"), detail: JSON.stringify({ projects, rows, docRows, withDone }) };
   },
   async T11() {
     boot({ lanes: [lane({ tabId: "TC", label: "Quiet", checkout: "/r/Shop", phase: "running" })] });
@@ -2396,6 +2412,344 @@ const S = {
     await click(".switcher button", "Handoffs");
     const line = document.querySelector(".handoffsView .planLine")?.textContent || "";
     return { ok: state.view === "handoffs" && /no handoff list/.test(line) && !/later update/.test(line), detail: JSON.stringify({ view: state.view, line }) };
+  },
+  async G01() {
+    boot(gfx());
+    await wait();
+    await click(".switcher button", "To-dos");
+    const pre = headOf("project", "Shop").getAttribute("aria-expanded") === "true" && headOf("lane", "Search lane").getAttribute("aria-expanded") === "true";
+    headOf("project", "Shop").click(); await wait();
+    headOf("lane", "Search lane").click(); await wait();
+    const collapsed = headOf("project", "Shop").getAttribute("aria-expanded") === "false" && !/Wire tax/.test(gText()) && headOf("lane", "Search lane").getAttribute("aria-expanded") === "false" && !/Index pages/.test(gText());
+    const fold = state.fold.slice();
+    boot(gfx(), { view: "todos", fold });
+    await wait();
+    const remembered = headOf("project", "Shop").getAttribute("aria-expanded") === "false" && headOf("lane", "Search lane").getAttribute("aria-expanded") === "false" && headOf("project", "Docs").getAttribute("aria-expanded") === "true";
+    const countBefore = gCount(headOf("project", "Shop"));
+    data.lanes.lanes[0].todos.push({ text: "New one", state: "doing" });
+    data.lanes.lanes[1].todos.push({ text: "Another", state: "todo" });
+    rerender(); await wait(700);
+    const stayed = headOf("project", "Shop").getAttribute("aria-expanded") === "false" && headOf("lane", "Search lane").getAttribute("aria-expanded") === "false" && !/New one|Another/.test(gText());
+    const counted = gCount(headOf("project", "Shop")) === countBefore + 1;
+    headOf("project", "Shop").click(); await wait();
+    const reopened = headOf("project", "Shop").getAttribute("aria-expanded") === "true" && /New one/.test(gText());
+    const keys = gFold().length;
+    return { ok: pre && collapsed && remembered && stayed && counted && reopened && keys === 1, detail: JSON.stringify({ pre, collapsed, remembered, stayed, counted, reopened, fold: state.fold }) };
+  },
+  async G02() {
+    boot(gfx(), { view: "todos" });
+    await wait();
+    const toggles = () => [...document.querySelectorAll('.todosView .heading[data-level="done"]')];
+    const labels = toggles().map(gLabel);
+    const hidden = toggles().every((b) => b.getAttribute("aria-expanded") === "false") && !gRows().some((r) => r.startsWith("Done:"));
+    const open = rowsFirst();
+    const laneCounts = [gCount(headOf("lane", "Search lane")), gCount(headOf("lane", "Cart lane")), gCount(headOf("lane", "Facets lane"))];
+    const projCounts = [gCount(headOf("project", "Docs")), gCount(headOf("project", "Shop"))];
+    toggles()[0].click(); await wait();
+    const shown = toggles()[0].getAttribute("aria-expanded") === "true" && gRows().filter((r) => r.startsWith("Done:")).join() === "Done:Ranking";
+    const key = state.fold.slice();
+    boot(gfx(), { view: "todos", fold: key });
+    await wait();
+    const kept = toggles()[0].getAttribute("aria-expanded") === "true" && toggles()[1].getAttribute("aria-expanded") === "false";
+    toggles()[0].click(); await wait();
+    const closed = toggles()[0].getAttribute("aria-expanded") === "false" && gFold().length === 0 && !gRows().some((r) => r.startsWith("Done:"));
+    return { ok: labels.join() === "Done 1,Done 2" && hidden && open && laneCounts.join() === "2,3,1" && projCounts.join() === "2,4" && shown && kept && closed, detail: JSON.stringify({ labels, hidden, open, laneCounts, projCounts, shown, kept, closed, fold: state.fold }) };
+  },
+  async G03() {
+    boot(gfx(), { view: "todos" });
+    await wait();
+    const filterBtn = () => document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+    const noChips = !document.querySelector(".todosView .applied") && filterBtn().textContent.trim() === "Filter";
+    filterBtn().click(); await wait();
+    const sheet = document.querySelector('.todosView .sheet[role="dialog"]');
+    const boxes = [...(sheet?.querySelectorAll("label") || [])].map((l) => ({ name: l.textContent.replace(/\d+$/, "").trim(), n: Number(l.querySelector(".count")?.textContent), on: l.querySelector("input").checked }));
+    const model = boxes.map((b) => b.name + ":" + b.n + ":" + b.on).join();
+    const total = boxes.reduce((a, b) => a + b.n, 0);
+    const opened = filterBtn().getAttribute("aria-expanded") === "true";
+    const tick = async (name) => { [...document.querySelectorAll(".todosView .sheet label")].find((l) => l.textContent.startsWith(name)).querySelector("input").click(); await wait(); };
+    await tick("To do");
+    const chips = () => [...document.querySelectorAll(".todosView .applied button")].map((b) => b.getAttribute("aria-label"));
+    const summary = () => document.querySelector(".todosView .applied small")?.textContent;
+    const two = chips().join() === "Remove Doing,Remove Blocked" && summary() === "3 tasks" && gRows().join("|") === "Doing:Index pages|Doing:Wire tax|Blocked:Await legal";
+    const projects = [...document.querySelectorAll(".todosView .heading[data-level=project]")].map(gLabel).join();
+    const lanes = [...document.querySelectorAll(".todosView .heading[data-level=lane]")].map(gLabel).join();
+    const noDone = !document.querySelector('.todosView .heading[data-level="done"]');
+    const btnLabel = filterBtn().textContent.trim() === "Filter · 2";
+    document.querySelector('.todosView .applied button[aria-label="Remove Doing"]').click(); await wait();
+    const one = chips().join() === "Remove Blocked" && summary() === "1 task" && gRows().join() === "Blocked:Await legal" && [...document.querySelectorAll(".todosView .heading[data-level=project]")].map(gLabel).join() === "Shop 1";
+    document.querySelector('.todosView .applied button[aria-label="Remove Blocked"]').click(); await wait();
+    const back = !document.querySelector(".todosView .applied") && gRows().length === 6 && filterBtn().textContent.trim() === "Filter" && !!document.querySelector('.todosView .heading[data-level="done"]');
+    const popCounts = [...document.querySelectorAll(".todosView .sheet label")].map((l) => Number(l.querySelector(".count").textContent)).join();
+    return { ok: noChips && model === "To do:3:true,Doing:2:true,Blocked:1:true,Done:3:false" && total === 9 && opened && two && projects === "Docs 1,Shop 2" && lanes === "Search lane 1,Cart lane 2" && noDone && btnLabel && one && back && popCounts === "3,2,1,3", detail: JSON.stringify({ noChips, model, total, opened, two, projects, lanes, noDone, btnLabel, one, back, popCounts, rows: gRows() }) };
+  },
+  async G04() {
+    boot(gfx(), { view: "todos" });
+    await wait();
+    const filterBtn = () => document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+    filterBtn().click(); await wait();
+    const tick = async (name) => { [...document.querySelectorAll(".todosView .sheet label")].find((l) => l.textContent.startsWith(name)).querySelector("input").click(); await wait(); };
+    await tick("Done"); await tick("To do"); await tick("Doing"); await tick("Blocked");
+    const chips = [...document.querySelectorAll(".todosView .applied button")].map((b) => b.getAttribute("aria-label")).join();
+    const toggles = () => [...document.querySelectorAll('.todosView .heading[data-level="done"]')];
+    const inPlace = toggles().length === 2 && toggles().every((b) => b.getAttribute("aria-expanded") === "true");
+    const rows = gRows().join("|");
+    const counts = [...document.querySelectorAll(".todosView .heading[data-level=project]")].map(gLabel).join();
+    toggles()[0].click(); await wait();
+    const folded = toggles()[0].getAttribute("aria-expanded") === "false" && gFold().length === 1;
+    await tick("Done");
+    const gone = !document.querySelector(".todosView .applied");
+    const dflt = toggles().length === 2 && toggles().every((b) => b.getAttribute("aria-expanded") === "false");
+    return { ok: chips === "Remove Done" && inPlace && rows === "Done:Ranking|Done:Ship cart|Done:Old note" && counts === "Docs 0,Shop 0" && folded && gone && dflt, detail: JSON.stringify({ chips, inPlace, rows, counts, folded, gone, dflt, fold: state.fold }) };
+  },
+  async G05() {
+    boot(gfx(), { view: "todos" });
+    await wait();
+    const heads = [...document.querySelectorAll(".todosView .heading")];
+    const native = heads.length === 7 && heads.every((b) => b.tagName === "BUTTON" && b.type === "button" && /^(true|false)$/.test(b.getAttribute("aria-expanded")) && b.querySelector(".count")?.title);
+    const filterBtn = document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+    const order = () => [...document.querySelectorAll(".todosView .toolLine button, .todosView .heading, .todosView .todoOpen")];
+    const press = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    filterBtn.focus();
+    press("j");
+    const first = document.activeElement.textContent.trim();
+    press("j");
+    const second = document.activeElement.textContent.trim();
+    press("ArrowDown");
+    const third = document.activeElement.classList.contains("todoOpen");
+    press("k"); press("k"); press("k");
+    const clamped = document.activeElement === filterBtn;
+    for (let i = 0; i < 60; i++) press("j");
+    const last = document.activeElement === order().at(-1);
+    const proj = headOf("project", "Docs");
+    proj.focus();
+    proj.click();
+    await wait();
+    const toggled = headOf("project", "Docs").getAttribute("aria-expanded") === "false";
+    filterBtn.focus(); filterBtn.click(); await wait();
+    const popOpen = !!document.querySelector(".todosView .sheet[role=dialog]") && document.querySelector(".todosView .sheet").getAttribute("aria-label") === "Filter to-dos";
+    const inside = document.querySelector(".todosView .sheet").contains(document.activeElement);
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait();
+    const closed = !document.querySelector(".todosView .sheet");
+    const refocus = document.activeElement === document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+    return { ok: native && first.startsWith("Docs") && second.startsWith("Search lane") && third && clamped && last && toggled && popOpen && inside && closed && refocus, detail: JSON.stringify({ native, first, second, third, clamped, last, toggled, popOpen, inside, closed, refocus, heads: heads.length }) };
+  },
+  async G06() {
+    const app = document.getElementById("app");
+    app.style.width = "360px";
+    try {
+      boot(gfx(), { view: "todos" });
+      await wait();
+      document.querySelectorAll('.todosView .heading[data-level="done"]').forEach((b) => b.click()); await wait();
+      document.querySelector('.todosView .toolLine button[aria-label="Filter"]').click(); await wait();
+      [...document.querySelectorAll(".todosView .sheet label")].find((l) => l.textContent.startsWith("To do")).querySelector("input").click(); await wait();
+      const box = app.getBoundingClientRect();
+      const out = [...document.querySelectorAll(".todosView *, .todosView ~ *")].filter((e) => e.getClientRects().length).filter((e) => { const r = e.getBoundingClientRect(); return r.right > box.right + 0.5 || r.left < box.left - 0.5; }).map((e) => e.tagName + "." + e.className + ":" + e.textContent.slice(0, 20));
+      const home = document.querySelector(".home");
+      const scrolls = home.scrollWidth > home.clientWidth + 1;
+      const chevrons = [...document.querySelectorAll(".todosView .heading svg, .todosView .heading i")].map((n) => Math.round(n.getBoundingClientRect().right));
+      const counts = [...document.querySelectorAll(".todosView .heading .count")].every((c) => c.getBoundingClientRect().width >= 5 && c.getBoundingClientRect().right <= box.right);
+      const heading = document.querySelector(".todosView .heading").getBoundingClientRect();
+      const full = heading.width >= 300;
+      return { ok: out.length === 0 && !scrolls && counts && full, detail: JSON.stringify({ out: out.slice(0, 4), scrolls, chevrons: [...new Set(chevrons)], counts, width: heading.width }) };
+    } finally {
+      app.style.width = "";
+    }
+  },
+  async G07(kind = "side") {
+    surface = SURFACES[kind];
+    const realTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms >= 5000 ? 30 : ms, ...a);
+    const until = async (test, label) => { for (let n = 0; n < 150 && !test(); n++) await wait(20); if (!test()) throw new Error("never reached " + label); };
+    const text = () => document.getElementById("app").textContent;
+    try {
+      hookRuns = []; hookCalls = 0;
+      boot(gfx());
+      await until(() => document.querySelector(".switcher"), "loaded");
+      const loaded = hookRuns.length;
+      await click(".switcher button", "To-dos");
+      headOf("project", "Shop").click(); await wait();
+      headOf("lane", "Search lane").click(); await wait();
+      document.querySelector('.todosView .heading[data-level="done"]')?.click(); await wait();
+      const filterBtn = () => document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+      filterBtn().click(); await wait();
+      for (const name of ["To do", "Done", "Doing", "Blocked", "Done"]) { [...document.querySelectorAll(".todosView .sheet label")].find((l) => l.textContent.startsWith(name)).querySelector("input").click(); await wait(); }
+      document.querySelector(".todosView .sheet button:last-child").click(); await wait();
+      for (const v of ["Plans", "Handoffs", "Inbox", "To-dos"]) await click(".switcher button", v);
+      data.status = { tabId: "lead", enabled: false };
+      await until(() => text().includes("Turn on"), "Mito off message");
+      const offRuns = hookRuns.length;
+      data.status = { tabId: "lead", enabled: true };
+      await until(() => document.querySelector(".switcher") && !text().includes("Turn on"), "Mito back on");
+      await click(".switcher button", "To-dos");
+      await wait(100);
+      const distinct = [...new Set(hookRuns)];
+      const bad = text().includes("did not load");
+      return { ok: loaded > 0 && offRuns > loaded && hookRuns.length > 12 && distinct.length === 1 && !bad, detail: JSON.stringify({ kind, renders: hookRuns.length, loaded, offRuns, counts: distinct, bad }) };
+    } finally {
+      window.setTimeout = realTimeout;
+      surface = {};
+    }
+  },
+  async G07P() { return S.G07("page"); },
+  async G07C() { return S.G07("context"); },
+  async G08() {
+    const stale = Array.from({ length: 250 }, (_, i) => foldKey("todos", "project", "/r/Gone" + i));
+    const shop = foldKey("todos", "project", "/r/Shop");
+    boot(gfx(), { view: "todos", fold: ["needs", shop, ...stale] });
+    await wait(700);
+    const kept = state.fold.includes("needs") && state.fold.includes(shop) && state.fold.length === 252;
+    const collapsed = headOf("project", "Shop")?.getAttribute("aria-expanded") === "false";
+    const bump = async (n) => { data.lanes = { lanes: gfx().lanes.map((l, i) => i ? l : { ...l, todos: [...l.todos, { text: "N" + n, state: "done" }] }), projects: [], closed: [] }; rerender(); await wait(300); };
+    await bump(1);
+    const early = state.fold.length === 252;
+    await bump(2);
+    headOf("lane", "Search lane").click(); await wait();
+    const lane = foldKey("todos", "lane", "/r/Docs", "GB");
+    const pruned = state.fold.join("|") === ["needs", shop, lane].join("|");
+    headOf("lane", "Search lane").click(); await wait();
+    const reopened = state.fold.join("|") === ["needs", shop].join("|");
+    return { ok: kept && early && collapsed && pruned && reopened, detail: JSON.stringify({ kept, early, collapsed, pruned, reopened, fold: state.fold.slice(0, 4), n: state.fold.length }) };
+  },
+  async G09() {
+    const t = (text) => ({ text, state: "todo" });
+    boot({ lanes: [
+      lane({ tabId: "GB", label: "Alpha lane", checkout: "/r/Docs", phase: "running", todos: [t("One")] }),
+      lane({ tabId: "X1", label: "Beta lane", checkout: "/r/Docs:GB", phase: "running", todos: [t("Two")] }),
+    ] }, { view: "todos" });
+    await wait();
+    headOf("lane", "Alpha lane").click(); await wait();
+    const laneOnly = headOf("lane", "Alpha lane").getAttribute("aria-expanded") === "false";
+    const other = headOf("project", "Docs:GB").getAttribute("aria-expanded") === "true" && !!headOf("lane", "Beta lane") && /Two/.test(gText());
+    const project = headOf("project", "Docs").getAttribute("aria-expanded") === "true";
+    headOf("project", "Docs:GB").click(); await wait();
+    const back = headOf("lane", "Alpha lane").getAttribute("aria-expanded") === "false" && headOf("project", "Docs:GB").getAttribute("aria-expanded") === "false" && !headOf("lane", "Beta lane");
+    return { ok: laneOnly && other && project && back && gFold().length === 2, detail: JSON.stringify({ laneOnly, other, project, back, fold: gFold() }) };
+  },
+  async G10() {
+    boot(gfx(), { view: "todos" });
+    await wait();
+    const filterBtn = () => document.querySelector('.todosView .toolLine button[aria-label="Filter"]');
+    filterBtn().click(); await wait();
+    const tick = async (name) => { [...document.querySelectorAll(".todosView .sheet label")].find((l) => l.textContent.startsWith(name)).querySelector("input").click(); await wait(); };
+    await tick("To do"); await tick("Blocked");
+    document.querySelector(".todosView .sheet button:last-child").click(); await wait();
+    const chip = document.querySelector('.todosView .applied button[aria-label="Remove Doing"]');
+    chip.focus();
+    const had = document.activeElement === chip;
+    chip.click(); await wait();
+    const gone = !document.querySelector(".todosView .applied");
+    const focus = document.activeElement === filterBtn();
+    const press = (k) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    press("j");
+    const steps = document.activeElement.classList.contains("heading");
+    return { ok: had && gone && focus && steps, detail: JSON.stringify({ had, gone, focus, steps, active: document.activeElement?.tagName + "." + document.activeElement?.className }) };
+  },
+  async G11() {
+    const app = document.getElementById("app");
+    app.style.width = "321px";
+    try {
+      const long = "W".repeat(64);
+      boot({ lanes: [
+        lane({ tabId: "LA", label: "L".repeat(64), checkout: "/r/" + long, phase: "running", todos: [{ text: "Task", state: "todo" }] }),
+      ] }, { view: "todos" });
+      await wait();
+      const box = app.getBoundingClientRect();
+      const heads = [...document.querySelectorAll(".todosView .heading")];
+      const bad = heads.flatMap((b) => [...b.children].filter((c) => { const r = c.getBoundingClientRect(); return r.right > box.right + 0.5 || r.left < box.left - 0.5; }).map((c) => c.tagName + "." + c.className));
+      const clipped = heads.filter((b) => b.scrollWidth > b.clientWidth + 1).length;
+      const chevrons = new Set(heads.map((b) => Math.round(b.querySelector("svg,i")?.getBoundingClientRect().right))).size;
+      const counts = heads.every((b) => { const r = b.querySelector(".count").getBoundingClientRect(); return r.width > 0 && r.right <= box.right; });
+      const home = document.querySelector(".home");
+      return { ok: heads.length === 2 && bad.length === 0 && clipped === 0 && counts && home.scrollWidth <= home.clientWidth + 1, detail: JSON.stringify({ heads: heads.length, bad, clipped, counts, chevrons }) };
+    } finally {
+      app.style.width = "";
+    }
+  },
+  async G12() {
+    const t = (text) => ({ text, state: "todo" });
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const docsLane = foldKey("todos", "lane", "/r/Docs", "GB");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    boot({ lanes: [
+      lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [] }),
+      lane({ tabId: "GA", label: "Cart lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart")] }),
+    ] }, { view: "todos", fold: [docs, docsLane] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const emptied = gFold().join("|") === [docs, docsLane, shop].join("|");
+    const stale = foldKey("todos", "project", "/r/Gone");
+    boot(gfx(), { view: "todos", fold: [stale] });
+    await wait();
+    data.lanesError = true; rerender(); await wait(300);
+    const partial = !!headOf("project", "Shop");
+    if (partial) { headOf("project", "Shop").click(); await wait(); }
+    data.lanesError = false;
+    const kept = gFold().join("|") === [stale, shop].join("|");
+    return { ok: emptied && partial && kept, detail: JSON.stringify({ emptied, partial, kept, fold: gFold() }) };
+  },
+  async G13() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const docsLane = foldKey("todos", "lane", "/r/Docs", "GB");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    boot(gfx(), { view: "todos", fold: ["todos:/r/Docs", "todos:/r/Docs:GB", "todos:/r/Gone", "needs"] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const upgraded = state.fold.join("|") === [docs, docsLane, "todos:/r/Gone", "needs", shop].join("|");
+    const t = (text) => ({ text, state: "todo" });
+    boot({ lanes: [
+      lane({ tabId: "GB", label: "Alpha lane", checkout: "/r/Docs", phase: "running", todos: [t("One")] }),
+      lane({ tabId: "X1", label: "Beta lane", checkout: "/r/Docs:GB", phase: "running", todos: [t("Two")] }),
+    ] }, { view: "todos", fold: ["todos:/r/Docs:GB"] });
+    await wait();
+    headOf("project", "Docs").click(); await wait();
+    const ambiguous = state.fold.join("|") === foldKey("todos", "project", "/r/Docs");
+    return { ok: upgraded && ambiguous, detail: JSON.stringify({ upgraded, ambiguous, fold: state.fold }) };
+  },
+  async G14() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    const t = (text) => ({ text, state: "todo" });
+    boot({ lanes: [lane({ tabId: "GA", label: "Cart lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart")] })] }, { view: "todos", fold: [docs, "todos:/r/Docs:GB"] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const kept = gFold().join("|") === [docs, "todos:/r/Docs:GB", shop].join("|");
+    data.lanes = { lanes: gfx().lanes, projects: [], closed: [] };
+    rerender(); await wait(300);
+    const collapsed = headOf("project", "Docs")?.getAttribute("aria-expanded") === "false";
+    return { ok: kept && collapsed, detail: JSON.stringify({ kept, collapsed, fold: gFold() }) };
+  },
+  async G15() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const t = (text) => ({ text, state: "todo" });
+    const docsLanes = { lanes: [lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Crawl")] })] };
+    const expanded = () => headOf("project", "Docs").getAttribute("aria-expanded") === "true";
+    boot(docsLanes, { view: "todos", fold: ["todos:/r/Docs"] });
+    await wait();
+    const shownFolded = !expanded();
+    headOf("project", "Docs").click(); await wait();
+    const opened = expanded() && gFold().length === 0;
+    boot(docsLanes, { view: "todos", fold: state.fold });
+    await wait();
+    const remount = expanded();
+    headOf("project", "Docs").click(); await wait();
+    const closed = !expanded() && gFold().join("|") === docs;
+    boot(docsLanes, { view: "todos", fold: state.fold });
+    await wait();
+    const stays = !expanded();
+    return { ok: shownFolded && opened && remount && closed && stays, detail: JSON.stringify({ shownFolded, opened, remount, closed, stays, fold: gFold() }) };
+  },
+  async G16() {
+    const t = (text) => ({ text, state: "todo" });
+    const docsLanes = { lanes: [lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Crawl")] })] };
+    const expanded = () => headOf("project", "Docs")?.getAttribute("aria-expanded");
+    boot(docsLanes, { view: "todos", fold: ["todos:/r/Docs"] });
+    await wait();
+    const seen = [expanded()];
+    data.lanesError = true; rerender(); await wait(300);
+    seen.push(expanded());
+    data.lanesError = false; rerender(); await wait(300);
+    seen.push(expanded());
+    return { ok: seen.join("|") === "false|false|false", detail: JSON.stringify({ seen, fold: gFold() }) };
   },
   async H310(kind = "side") {
     surface = SURFACES[kind];
