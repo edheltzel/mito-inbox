@@ -1142,3 +1142,55 @@ test("U12-18: a task note gets a key from its task id and opens the right file i
   const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY, keyFor: docs.keyFor });
   assert.equal((await feed.refresh()).items.find((i) => i.id === "t1").noteKey, docs.keyFor("t1"));
 });
+
+test("U12-19: with todo and docs on, GET /docs opens a task note from the todo feed", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 Alpha +demo id:a note:docs/plans/a.md"]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# a\n");
+  const { port, child } = await boot(w, ["todo", "docs"]);
+  try {
+    const todo = unpack(JSON.parse((await get(port, "/todo")).body));
+    const alpha = todo.items.find((i) => i.id === "a");
+    assert.match(alpha.noteKey, /^[0-9a-f]{16}$/);
+    const shown = unpackChunks(JSON.parse((await get(port, "/docs")).body));
+    const jump = jumpFor({ data: shown }, alpha.noteKey, "docs/plans/a.md");
+    assert.match(jump.text, /^# a/);
+  } finally {
+    child.kill();
+  }
+});
+
+test("U12-19: docs alone still serves /docs without notes", async () => {
+  const w = world();
+  const { port, child } = await boot(w, ["docs"]);
+  try {
+    assert.equal((await get(port, "/docs")).status, 200);
+  } finally {
+    child.kill();
+  }
+});
+
+test("U12-21: Personal and a project sharing an id get no key and open no file", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 Personal id:same note:docs/plans/a.md");
+  const folder = w.project("Demo", ["2026-12-01 Project +demo id:same note:docs/plans/b.md"]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# a\n");
+  writeFileSync(join(folder, "docs", "plans", "b.md"), "# b\n");
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  assert.ok(snap.items.filter((i) => i.id === "same").every((i) => i.noteKey === null));
+  const asked = noteRequests(snap);
+  assert.deepEqual(asked, []);
+  const shown = unpackChunks(packDocs(await docs.snapshot({ notes: asked })));
+  assert.equal(jumpFor({ data: shown }, docs.keyFor("same"), "docs/plans/a.md"), null);
+});
+
+test("U12-21: a Personal note with a unique id gets no key", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 Personal id:solo note:docs/plans/a.md");
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  assert.equal(snap.items.find((i) => i.id === "solo").noteKey, null);
+});
