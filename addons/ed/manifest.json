@@ -1,6 +1,5 @@
 {
   "helper": {
-    "file": "mito-inbox-helper.mjs",
     "runner": "bun",
     "port": 48792,
     "hint": "Reads the add-ons named at install on this Mac."

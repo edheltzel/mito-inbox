@@ -2,14 +2,20 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { inputsOf } from "./bundle.mjs";
+import { install as runInstall } from "./install-core.mjs";
 import { stageEd } from "./stage-ed.mjs";
 
 let failed = false;
@@ -22,13 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const edFrom = tmp("ed-build");
 await stageEd(edFrom);
 const install = (dir, ...flags) =>
-  execFileSync(
-    "node",
-    ["scripts/install.mjs", "--dir", dir, "--ed-from", edFrom, ...flags],
-    {
-      stdio: "pipe",
-    },
-  );
+  runInstall(["--dir", dir, ...flags], { edSource: edFrom });
 const failsIn = (dir, ...flags) => {
   try {
     install(dir, ...flags);
@@ -63,15 +63,15 @@ for (const [mode, expected] of [
 }
 
 const fixture = tmp("watched");
-writeFileSync(join(fixture, "plan.md"), "# plan\n");
+const planFile = join(fixture, "plan.md");
+writeFileSync(planFile, "# plan\n");
 const bin = tmp("bin");
 const calls = join(bin, "calls.log");
 const probeLog = join(bin, "probe.log");
 writeFileSync(join(bin, "tuxedo"), '#!/bin/sh\necho "$@" >> "' + calls + '"\n');
 chmodSync(join(bin, "tuxedo"), 0o755);
-writeFileSync(calls, "");
-writeFileSync(probeLog, "");
 const probe = resolve("scripts/fixtures/probe.mjs");
+const loader = resolve("scripts/fixtures/load-bundle.mjs");
 const isolated = {
   ...process.env,
   PATH: bin + ":" + process.env.PATH,
@@ -79,15 +79,26 @@ const isolated = {
   PROBE_LOG: probeLog,
 };
 const lines = (file) => readFileSync(file, "utf8").split("\n").filter(Boolean);
+const SENTINEL = new Date("2020-01-01T00:00:00Z");
+const arm = () => {
+  for (const path of [fixture, planFile])
+    utimesSync(path, SENTINEL, statSync(path).mtime);
+};
+const osRead = () =>
+  [fixture, planFile].some((path) => statSync(path).atimeMs > SENTINEL.getTime() + 1000);
 const counters = () => ({
   tuxedo: lines(calls).length,
   opens: lines(probeLog).filter((l) => l.startsWith("open ")).length,
   launches: lines(probeLog).filter((l) => l.startsWith("launch ")).length,
+  osRead: osRead(),
 });
 const reset = () => {
   writeFileSync(calls, "");
   writeFileSync(probeLog, "");
+  arm();
 };
+const zero = (seen) =>
+  seen.tuxedo === 0 && seen.opens === 0 && seen.launches === 0 && !seen.osRead;
 const freePort = () =>
   new Promise((resolvePort) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
@@ -95,12 +106,18 @@ const freePort = () =>
       s.close(() => resolvePort(port));
     });
   });
+const observed = (file, ...rest) =>
+  execFileSync("bun", ["--preload", probe, file, ...rest], {
+    env: isolated,
+    stdio: "pipe",
+  });
 
 const startHost = async (dir) => {
   const manifest = manifestOf(dir);
   const port = await freePort();
   let child = null;
   const launched = [];
+  observed(loader, join(dir, "mito-home.mjs"));
   if (manifest.helper) {
     const [command, ...rest] = manifest.helper.run.split(" ");
     launched.push(manifest.helper.run);
@@ -117,30 +134,86 @@ const startHost = async (dir) => {
       if (up) break;
       await sleep(100);
     }
-  } else await sleep(300);
+  }
   return { manifest, port, child, launched, stop: () => child?.kill() };
 };
 
-{
-  const proof = join(bin, "proof.mjs");
-  writeFileSync(
-    proof,
-    'import { readFileSync } from "node:fs";\nimport fs from "node:fs";\nimport { execFileSync } from "node:child_process";\n' +
-      'readFileSync(process.env.MITO_FIXTURE + "/plan.md");\nfs.readdirSync(process.env.MITO_FIXTURE);\nexecFileSync("tuxedo", ["--json", "ls"]);\n',
-  );
+const F = "const F = process.env.MITO_FIXTURE;\n";
+const variants = {
+  "fs.readFileSync named import": [
+    'import { readFileSync } from "node:fs";\n' + F + 'readFileSync(F + "/plan.md");',
+    "opens",
+  ],
+  "fs.readFileSync default import": [
+    'import fs from "fs";\n' + F + 'fs.readFileSync(F + "/plan.md");',
+    "opens",
+  ],
+  "fs.readdirSync": [
+    'import { readdirSync } from "node:fs";\n' + F + "readdirSync(F);",
+    "opens",
+  ],
+  "fs.promises.readFile": [
+    'import { promises } from "node:fs";\n' +
+      F +
+      'await promises.readFile(F + "/plan.md");',
+    "opens",
+  ],
+  "fs/promises readFile": [
+    'import { readFile } from "node:fs/promises";\n' +
+      F +
+      'await readFile(F + "/plan.md");',
+    "opens",
+  ],
+  "Bun.file": [F + 'await Bun.file(F + "/plan.md").text();', "opens"],
+  "bun import file": [
+    'import { file } from "bun";\n' + F + 'await file(F + "/plan.md").text();',
+    "opens",
+  ],
+  "child_process.execFileSync": [
+    'import { execFileSync } from "node:child_process";\n' +
+      F +
+      'execFileSync("cat", [F + "/plan.md"]);',
+    "launches",
+  ],
+  "child_process.spawnSync": [
+    'import { spawnSync } from "node:child_process";\n' +
+      F +
+      'spawnSync("cat", [F + "/plan.md"]);',
+    "launches",
+  ],
+  "child_process.exec": [
+    'import { exec } from "node:child_process";\n' +
+      F +
+      'await new Promise((r) => exec("cat " + F + "/plan.md", r));',
+    "launches",
+  ],
+  "Bun.spawn": [F + 'await Bun.spawn(["cat", F + "/plan.md"]).exited;', "launches"],
+  "Bun.spawnSync": [F + 'Bun.spawnSync(["cat", F + "/plan.md"]);', "launches"],
+  "Bun.$": [F + "await Bun.$`cat ${F}/plan.md`.quiet();", "launches"],
+  "bun import $": [
+    'import { $ } from "bun";\n' + F + "await $`cat ${F}/plan.md`.quiet();",
+    "launches",
+  ],
+  "tuxedo stand-in": [
+    'import { execFileSync } from "node:child_process";\nexecFileSync("tuxedo", ["--json", "ls"]);',
+    "tuxedo",
+  ],
+};
+for (const [name, [code, kind]] of Object.entries(variants)) {
+  const file = join(bin, "variant-" + name.replace(/\W+/g, "-") + ".mjs");
+  writeFileSync(file, code + "\n");
   reset();
-  execFileSync("bun", ["--preload", probe, proof], { env: isolated, stdio: "pipe" });
+  observed(file);
   const seen = counters();
+  const reads = !["launches", "tuxedo"].includes(kind);
   expect(
-    "counters see a deliberate fixture read, directory listing and tuxedo call",
-    seen.opens === 2 && seen.tuxedo === 1 && seen.launches === 1,
-  );
-  reset();
-  expect(
-    "counters reset to zero",
-    JSON.stringify(counters()) === '{"tuxedo":0,"opens":0,"launches":0}',
+    "counters see " + name,
+    seen[kind] >= 1 &&
+      (kind === "tuxedo" || seen.osRead === (kind === "launches" || reads)),
   );
 }
+reset();
+expect("counters reset to zero", zero(counters()));
 
 {
   const dir = tmp("mutant");
@@ -148,7 +221,7 @@ const startHost = async (dir) => {
   const file = join(dir, "mito-inbox-helper.mjs");
   writeFileSync(
     file,
-    'import { execFileSync } from "node:child_process";\nimport { readdirSync } from "node:fs";\nexecFileSync("tuxedo", ["--json", "ls"]);\nreaddirSync(process.env.MITO_FIXTURE);\n' +
+    'const F = process.env.MITO_FIXTURE;\nawait Bun.file(F + "/plan.md").text();\nBun.spawnSync(["tuxedo", "--json", "ls"]);\n' +
       read(dir, "mito-inbox-helper.mjs"),
   );
   reset();
@@ -157,8 +230,8 @@ const startHost = async (dir) => {
   host.stop();
   const seen = counters();
   expect(
-    "a helper that reads the fixture and calls tuxedo is caught",
-    seen.opens >= 1 && seen.tuxedo >= 1 && seen.launches >= 1,
+    "a helper that reads the fixture with Bun.file and calls tuxedo is caught",
+    seen.opens >= 1 && seen.tuxedo >= 1 && seen.launches >= 1 && seen.osRead,
   );
   reset();
 }
@@ -166,9 +239,14 @@ const startHost = async (dir) => {
 const quiet = async (label, dir) => {
   reset();
   const host = await startHost(dir);
+  await sleep(300);
   const m = host.manifest;
   const seen = counters();
   host.stop();
+  expect(
+    label + ": installed bundle loaded under observation",
+    existsSync(join(dir, "mito-home.mjs")),
+  );
   expect(
     label + ": 0 helper processes",
     host.launched.length === 0 && seen.launches === 0,
@@ -183,7 +261,7 @@ const quiet = async (label, dir) => {
   );
   expect(label + ": no helper file", !existsSync(join(dir, "mito-inbox-helper.mjs")));
   expect(label + ": 0 tuxedo calls", seen.tuxedo === 0);
-  expect(label + ": 0 fixture opens", seen.opens === 0);
+  expect(label + ": 0 fixture opens", seen.opens === 0 && !seen.osRead);
   expect(
     label + ": no add-on text in manifest",
     !/tuxedo|Muse|48792|127\.0\.0\.1/.test(read(dir, "mito-home.json")),
@@ -307,24 +385,101 @@ expect(
   "--ed from a missing folder stops",
   (() => {
     try {
-      execFileSync(
-        "node",
-        [
-          "scripts/install.mjs",
-          "--dir",
-          tmp("miss"),
-          "--ed",
-          "--ed-from",
-          join(tmp("empty"), "nope"),
-        ],
-        { stdio: "pipe" },
-      );
+      runInstall(["--dir", tmp("miss"), "--ed"], {
+        edSource: join(tmp("empty"), "nope"),
+      });
       return false;
     } catch {
       return true;
     }
   })(),
 );
+{
+  const poison = tmp("poison");
+  await stageEd(poison);
+  writeFileSync(join(poison, "mito-home.mjs"), "export default 'POISON';\n");
+  const dir = tmp("flag");
+  try {
+    execFileSync(
+      "node",
+      ["scripts/install.mjs", "--dir", dir, "--ed", "--ed-from", poison],
+      { stdio: "pipe" },
+    );
+  } catch {}
+  expect(
+    "the command line has no --ed-from: a staged folder is never used",
+    !existsSync(join(dir, "mito-home.mjs")) ||
+      !read(dir, "mito-home.mjs").includes("POISON"),
+  );
+}
+for (const crafted of [
+  "victim.txt",
+  "../victim.txt",
+  "mito-home.json",
+  "/tmp/mito-victim.txt",
+]) {
+  const stage = tmp("crafted");
+  await stageEd(stage);
+  const preset = JSON.parse(read(stage, "manifest.json"));
+  preset.helper.file = crafted;
+  writeFileSync(join(stage, "manifest.json"), JSON.stringify(preset));
+  const dir = tmp("crafted-dest");
+  writeFileSync(join(dir, "victim.txt"), "precious\n");
+  writeFileSync("/tmp/mito-victim.txt", "precious\n");
+  for (const flags of [["--ed"], ["--ed", "--with", "todo"]]) {
+    runInstall(["--dir", dir, ...flags], { edSource: stage });
+    const ok =
+      read(dir, "victim.txt") === "precious\n" &&
+      JSON.parse(read(dir, "mito-home.json")).name === "Mito Inbox";
+    expect(
+      "crafted helper.file " +
+        crafted +
+        " " +
+        flags.join(" ") +
+        ": nothing else deleted or overwritten",
+      ok && read("/tmp", "mito-victim.txt") === "precious\n",
+    );
+  }
+  rmSync("/tmp/mito-victim.txt", { force: true });
+}
+const snapshot = (dir) =>
+  readdirSync(dir)
+    .sort()
+    .map((name) => name + ":" + readFileSync(join(dir, name)).toString("base64"))
+    .join("|");
+{
+  const dir = tmp("reinstall");
+  install(dir, "--ed", "--with", "todo");
+  const before = snapshot(dir);
+  const broken = async (remove, asFolder) => {
+    const stage = tmp("broken");
+    await stageEd(stage);
+    rmSync(join(stage, remove));
+    if (asFolder) mkdirSync(join(stage, remove));
+    return stage;
+  };
+  for (const [label, edSource] of [
+    ["helper", await broken("mito-inbox-helper.mjs")],
+    ["bundle", await broken("mito-home.mjs")],
+    ["manifest", await broken("manifest.json")],
+    ["helper that is a folder", await broken("mito-inbox-helper.mjs", true)],
+  ]) {
+    let threw = false;
+    try {
+      runInstall(["--dir", dir, "--ed", "--with", "todo,docs"], { edSource });
+    } catch {
+      threw = true;
+    }
+    expect(
+      "reinstall from a stage missing the " + label + " stops and changes nothing",
+      threw && snapshot(dir) === before,
+    );
+  }
+  expect(
+    "no temporary files are left behind",
+    readdirSync(dir).every((name) => !name.includes(".tmp-")),
+  );
+}
 
 {
   const dir = tmp("roundtrip");
@@ -398,23 +553,34 @@ const request = (port, text) =>
     "--with todo: 1 helper process, run as declared with bun",
     host.launched.length === 1 && seen.launches === 0,
   );
-  expect("--with todo: 0 document opens", seen.opens === 0);
+  expect("--with todo: 0 document opens", seen.opens === 0 && !seen.osRead);
   expect("--with todo: 0 tuxedo calls from the stub", seen.tuxedo === 0);
   console.log(
     "note stand-in: helper is the U11 stub; U12 replaces it and must keep these routes",
   );
 }
 
-const guard = (manifest, bundle) => {
+const guard = (manifest, bundle, inputs) => {
   const dir = tmp("guard");
   const m = join(dir, "mito-home.json");
   const b = join(dir, "mito-home.mjs");
   writeFileSync(m, JSON.stringify(manifest));
   writeFileSync(b, bundle);
+  const i = join(dir, "inputs.json");
+  if (inputs) writeFileSync(i, JSON.stringify(inputs));
   try {
-    execFileSync("node", ["scripts/check-public.mjs", "--manifest", m, "--bundle", b], {
-      stdio: "pipe",
-    });
+    execFileSync(
+      "node",
+      [
+        "scripts/check-public.mjs",
+        "--manifest",
+        m,
+        "--bundle",
+        b,
+        ...(inputs ? ["--inputs", i] : []),
+      ],
+      { stdio: "pipe" },
+    );
     return true;
   } catch {
     return false;
@@ -432,6 +598,9 @@ for (const url of [
   "http://[::1]:1/a",
   "http://0.0.0.0:1/a",
   "http://127.1:1/a",
+  "http://localhost.:1/a",
+  "http://LOCALHOST.:1/a",
+  "http://127.0.0.1.:1/a",
 ])
   expect("check-public fails on pulse URL " + url, !guard(withUrl(url), ""));
 expect(
@@ -460,6 +629,44 @@ for (const [name, literal] of Object.entries(hidden)) {
   expect(
     "check-public fails when the bundle has " + name,
     !guard(pub, "const a = " + quoted + ";"),
+  );
+}
+const publicInputs = await inputsOf({ ed: false });
+const edInputs = await inputsOf({ ed: true });
+expect(
+  "the public build resolves src/ed-off.mjs",
+  publicInputs.includes("src/ed-off.mjs"),
+);
+expect(
+  "the public build has no input from src/ed.mjs or addons/",
+  !publicInputs.some((f) => f === "src/ed.mjs" || f.startsWith("addons/")),
+);
+expect("check-public passes the real public inputs", guard(pub, "", publicInputs));
+expect(
+  "check-public fails when src/ed.mjs is an input",
+  !guard(pub, "", [...publicInputs, "src/ed.mjs"]),
+);
+expect(
+  "check-public fails when an addons/ file is an input",
+  !guard(pub, "", [...publicInputs, "addons/ed/mito-inbox-helper.mjs"]),
+);
+expect(
+  "check-public fails when src/ed-off.mjs is not an input",
+  !guard(
+    pub,
+    "",
+    publicInputs.filter((f) => f !== "src/ed-off.mjs"),
+  ),
+);
+expect("check-public fails on the Ed build's inputs", !guard(pub, "", edInputs));
+{
+  rmSync("test/out/ed", { recursive: true, force: true });
+  execFileSync("sh", ["test/setup.sh"], { stdio: "pipe" });
+  expect(
+    "test setup stages the current Ed bundle for C06",
+    existsSync("test/out/ed/mito-home.mjs") &&
+      read("test/out/ed", "mito-home.mjs") ===
+        (await (await import("./bundle.mjs")).bundle({ ed: true })),
   );
 }
 process.exit(failed ? 1 : 0);

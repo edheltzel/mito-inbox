@@ -1559,8 +1559,8 @@ const S = {
     return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
   },
   async C06() {
-    const edMod = (await import("../dist/ed/mito-home.mjs").catch(() => ({}))).default;
-    if (!edMod) return { ok: false, detail: "dist/ed/mito-home.mjs missing: run npm run build" };
+    const edMod = (await import("./out/ed/mito-home.mjs").catch(() => ({}))).default;
+    if (!edMod) return { ok: false, detail: "test/out/ed/mito-home.mjs missing: run sh test/setup.sh" };
     const publicHome = Home;
     const seen = async (vars) => {
       boot({ vars, lanes: [lane({ tabId: "AD", label: "Add-on run", checkout: "/r/App", phase: "running" })] });

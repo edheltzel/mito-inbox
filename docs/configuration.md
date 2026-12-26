@@ -39,8 +39,8 @@ The public build has no helper and runs nothing beyond the Inbox's own Git, sess
 | `node scripts/install.mjs --ed --with todo,docs,muse` | those named | declared, started with `todo docs muse` |
 
 - `--with` takes `todo`, `docs`, `muse`, comma separated, once. It implies `--ed`. An unknown name, a repeated name, a repeated or empty `--with`, or `muse` without `docs` stops the install before anything is written.
-- `--ed` also turns on "Show failed and stopped lanes under Updates" (`show_failures`) as the install default. Your own choice in Settings still wins. A public install leaves it off.
-- `--ed-from <folder>` installs the Ed bundle from a folder other than `dist/ed`.
+- `--ed` also turns on "Show failed and stopped lanes under Updates" (`show_failures`) as the install default. Your own choice in Settings still wins: Empryo keeps a shared morph's saved state in the project's `.empryo/cells-state.json` and treats the file's `state` only as the starting value, so a reinstall rewrites the starting value and does not touch your saved choice (Empryo's Cells & Morphs docs, "Where your settings live"). Not checked in the live app. A public install leaves it off.
+- An install checks that every file it needs exists, writes them under temporary names, and only then renames them into place. A failed install leaves the old one unchanged. The helper file name is fixed (`mito-inbox-helper.mjs`); no manifest chooses what gets copied or removed.
 - Pulses are added only for named add-ons, and the helper's `run` line is `bun mito-inbox-helper.mjs` plus the same names as plain arguments, with `port` and `hint` like Pick Up's. With no names the helper exits.
 - A plain install over an Ed install removes the helper file and writes the public manifest again.
 - `--ed` adds the variable `ED_ADDONS`, which lists the add-ons that install runs (`none` when empty). To change them, install again with the command above. The public manifest never has an `ED_` variable.

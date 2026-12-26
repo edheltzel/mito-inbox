@@ -1,5 +1,10 @@
 import { readFileSync } from "node:fs";
 import { transform } from "esbuild";
+import { inputsOf } from "./bundle.mjs";
+
+// Threat model: this guard catches add-on code leaking into the public build by accident.
+// It is not a defence against an author who hides it on purpose. The structural check on
+// the build inputs is the real guard; the string scan is a second net.
 
 const args = process.argv.slice(2);
 const value = (name, fallback) =>
@@ -11,6 +16,9 @@ const bundle = readFileSync(value("--bundle", "mito-home.mjs"), "utf8");
 const folded = (
   await transform(bundle, { minifySyntax: true, charset: "utf8", format: "esm" })
 ).code;
+const inputs = args.includes("--inputs")
+  ? JSON.parse(readFileSync(value("--inputs"), "utf8"))
+  : await inputsOf({ ed: false });
 
 const LOCAL =
   /^(localhost|0\.0\.0\.0|127\.\d+(\.\d+){0,2}|\[?::1?\]?|\[?::ffff:[^\]]*\]?)$/i;
@@ -27,7 +35,7 @@ for (const text of strings(manifest)) {
   for (const url of text.match(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi) || []) {
     let host = "";
     try {
-      host = new URL(url).hostname;
+      host = new URL(url).hostname.replace(/\.$/, "");
     } catch {}
     if (LOCAL.test(host)) problems.push("public manifest has a local URL " + url);
   }
@@ -37,6 +45,11 @@ if (manifestText.includes("127.0.0.1"))
 for (const name of Object.keys(manifest.vars || {}))
   if (name.toUpperCase().startsWith("ED_"))
     problems.push("public manifest has Ed variable " + name);
+for (const file of inputs)
+  if (file === "src/ed.mjs" || file.startsWith("addons/"))
+    problems.push("public build includes " + file);
+if (!inputs.includes("src/ed-off.mjs"))
+  problems.push("public build does not use src/ed-off.mjs");
 for (const [label, text] of [
   ["bundle", bundle],
   ["folded bundle", folded],
