@@ -564,10 +564,14 @@ const CLOSER = { ")": "(", "]": "[", "}": "{", ">": "<" };
 const QUOTES = new Set(["`", '"', "'"]);
 const PROSE = new Set([".", ",", ";", ":", "!", "?"]);
 const KEY = /^[A-Za-z0-9_-]+:/;
-const ABS_START = /(?:^|[^A-Za-z0-9.])(?:[/\\]|~(?![0-9]))/;
+const TILDE = "~(?=$|/|[A-Za-z])";
+const ABS_START = new RegExp("(?:^|[^\\p{L}\\p{N}.])(?:[/\\\\]|" + TILDE + ")", "u");
+const ABS_EVERY = new RegExp(ABS_START.source, "gu");
+const HOME_START = new RegExp("^(?:[/\\\\]|" + TILDE + "|[A-Za-z]:[\\\\/])");
+const UTF8 = new TextDecoder();
+const ESCAPES = /(?:%[0-9A-Fa-f]{2})+/g;
 const DRIVE_AT = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/;
 const UNSAFE_URL = ["/Users/", "/home/", "/private/", "/var/folders/"];
-const DEPTH = 16;
 const DECODES = 4;
 const MAX_PATH = 4096;
 function homesOf(home) {
@@ -610,9 +614,17 @@ const lastSeg = (path) => {
 
 const outsideLast = (path) => ({ text: "…/" + lastSeg(path), outside: true });
 
+function startCount(value) {
+  ABS_EVERY.lastIndex = 0;
+  let n = 0;
+  while (n < 2 && ABS_EVERY.exec(value)) n++;
+  return n;
+}
+
 function showPath(path, ctx) {
   const { folders, homes } = ctx;
-  if (FOREIGN.test(path) || path.length > MAX_PATH) return outsideLast(path);
+  if (FOREIGN.test(path) || path.length > MAX_PATH || startCount(path) > 1)
+    return outsideLast(path);
   if (/^~[^/]/.test(path)) return outsideLast(path);
   const abs =
     path === "~"
@@ -652,24 +664,28 @@ function allowedUrl(text) {
   }
 }
 
-function mark(found, shown) {
-  if (found && shown.outside) found.outside = true;
-  return shown.text.replace(/\s/g, encodeURIComponent);
+function mark(found, shown, ctx) {
+  const vs = variants(shown.text);
+  const leaked = vs.some(
+    (v) => v.includes("/Users/") || ctx.homes.some((h) => h.length > 1 && v.includes(h)),
+  );
+  const final = leaked ? outsideLast(vs[vs.length - 1]) : shown;
+  if (found && final.outside) found.outside = true;
+  return final.text.replace(/\s/g, encodeURIComponent);
 }
+
+const decodeRun = (run) => {
+  const bytes = new Uint8Array(run.length / 3);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = parseInt(run.slice(i * 3 + 1, i * 3 + 3), 16);
+  return UTF8.decode(bytes);
+};
 
 function variants(value) {
   const out = [value];
   while (out.length <= DECODES && out[out.length - 1].includes("%")) {
     const prev = out[out.length - 1];
-    const next = prev.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-      try {
-        return decodeURIComponent(run);
-      } catch {
-        return run.replace(/%([0-7][0-9A-Fa-f])/g, (_, hex) =>
-          String.fromCharCode(parseInt(hex, 16)),
-        );
-      }
-    });
+    const next = prev.replace(ESCAPES, decodeRun);
     if (next === prev) break;
     out.push(next);
   }
@@ -692,19 +708,19 @@ const urlSafe = (vs, homes) =>
       homes.some((h) => h.length > 1 && v.includes(h)),
   );
 
-const startsAt = (v, i) => "/\\".includes(v[i]) || (v[i] === "~" && !/[0-9]/.test(v[i + 1] ?? ""));
+const startsAt = (v, i) =>
+  "/\\".includes(v[i]) ||
+  (v[i] === "~" && /^(?:$|\/|[A-Za-z])/.test(v.slice(i + 1, i + 2)));
 
 function display(vs, ctx, found) {
   const v = vs[vs.length - 1];
-  const whole =
-    /^(?:[/\\]|~(?![0-9])|[A-Za-z]:[\\/])/.test(v) && !/[=,;:"'`(\[{](?:[/\\]|~(?![0-9]))/.test(v);
-  if (whole) {
+  if (HOME_START.test(v)) {
     const path = /^\\(?!\\)/.test(v) ? v.replace(/\\/g, "/") : v;
-    return mark(found, showPath(path, ctx));
+    return mark(found, showPath(path, ctx), ctx);
   }
   let at = v.length - 1;
-  while (at > 0 && !(startsAt(v, at) && !/[A-Za-z0-9.]/.test(v[at - 1]))) at--;
-  return mark(found, outsideLast(v.slice(at)));
+  while (at > 0 && !(startsAt(v, at) && !/[\p{L}\p{N}.]/u.test(v[at - 1]))) at--;
+  return mark(found, outsideLast(v.slice(at)), ctx);
 }
 
 function peel(text) {
@@ -750,8 +766,8 @@ function fileValue(decoded, ctx, found) {
     host = "?";
   }
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
-  if (host) return mark(found, outsideLast(path));
-  return mark(found, showPath(path || "/", ctx));
+  if (host) return mark(found, outsideLast(path), ctx);
+  return mark(found, showPath(path || "/", ctx), ctx);
 }
 
 function scrubToken(token, ctx, found, bare) {
@@ -771,38 +787,40 @@ function scrubToken(token, ctx, found, bare) {
     return at < end;
   };
   const { homes } = ctx;
-  for (let depth = 0; ; depth++) {
+  for (;;) {
     const value = token.slice(at, end);
-    if (depth < DEPTH && value.length > 1 && (value[0] === "+" || value[0] === "@")) {
+    if (value.length > 1 && (value[0] === "+" || value[0] === "@")) {
       out += value[0];
       bare = true;
       if (!advance(1)) break;
       continue;
     }
-    const vs = variants(value);
     if (allowedUrl(value)) {
+      const vs = variants(value);
       out += urlSafe(vs, homes) ? value : display(vs, ctx, found);
       break;
     }
-    const dec = vs[vs.length - 1];
-    if (/^file:/i.test(dec)) {
+    if (/^file:/i.test(value) && !/^file:…\//i.test(value)) {
+      const dec = variants(value).pop();
       let ti = tails.length - 1;
       while (ti > 0 && tails[ti] === "") ti--;
       const tail = tails[ti];
       const query = /[?#]/.test(dec) && /^[.,;:!?]+$/.test(tail);
       const whole = query ? variants(value + tail).pop() : dec;
-      if (query) tails[ti] = "";
-      if (/[\\/]/.test(whole)) out += fileValue(whole, ctx, found);
-      else out += value + (query ? tail : "");
-      break;
+      if (/[\\/]/.test(whole)) {
+        if (query) tails[ti] = "";
+        out += fileValue(whole, ctx, found);
+        break;
+      }
     }
-    const key = depth < DEPTH ? KEY.exec(value) : null;
+    const key = KEY.exec(value);
     if (key && value.length > key[0].length) {
       out += key[0];
       bare = false;
       if (!advance(key[0].length)) break;
       continue;
     }
+    const vs = variants(value);
     out +=
       (bare && /^\/+$/.test(value)) || !sensitive(vs, homes)
         ? value
