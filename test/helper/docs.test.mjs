@@ -1499,3 +1499,30 @@ test("server: a duplicate Host header is refused with 403 and the exports behave
     child.kill();
   }
 });
+
+test("U12-11: a missing or non-file global list is never created and tuxedo is never launched", async () => {
+  for (const make of [
+    () => {},
+    (home) => mkdirSync(join(home, "todo.txt")),
+  ]) {
+    const w = world();
+    rmSync(join(w.home, "todo.txt"));
+    rmSync(join(w.home, "done.txt"));
+    make(w.home);
+    const before = readdirSync(w.home).sort();
+    const routes = await readRoutes({ home: w.home, tuxedo: w.standin });
+    assert.equal(routes.error, "no global list");
+    const listed = await w.docs().list();
+    assert.equal(listed.error, "no global list");
+    assert.equal((await w.docs().read("abcdefghijkl")).status, 404);
+    const { port, child } = await boot(w, ["docs"]);
+    try {
+      const got = await get(port, "/docs");
+      assert.equal(JSON.parse(got.body).error, "no global list");
+    } finally {
+      child.kill();
+    }
+    assert.deepEqual(readdirSync(w.home).sort(), before);
+    assert.equal(w.calls().length, 0);
+  }
+});

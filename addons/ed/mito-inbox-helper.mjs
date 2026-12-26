@@ -122,6 +122,11 @@ export function validRow(r) {
 export async function readRoutes({ home, tuxedo, timeout = 2000 }) {
   const bin = tuxedo || findTuxedo();
   if (!bin) return { error: "tuxedo not found" };
+  try {
+    if (!statSync(join(home, "todo.txt")).isFile()) return { error: "no global list" };
+  } catch {
+    return { error: "no global list" };
+  }
   const ran = await runTuxedo(bin, home, ["--json", "ls"], timeout);
   if (ran.error) return { error: ran.error };
   let rows;
