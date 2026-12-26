@@ -2976,6 +2976,38 @@ const S = {
       win.ResizeObserver = Real;
     }
   },
+  async Q21C() {
+    const win = window, Real = win.ResizeObserver;
+    const addL = EventTarget.prototype.addEventListener, delL = EventTarget.prototype.removeEventListener;
+    const obs = new Set(), lis = new Set();
+    const isQuick = (el) => el?.classList?.contains("quick");
+    win.ResizeObserver = class extends Real {
+      observe(el, o) { if (isQuick(el)) obs.add(this); return super.observe(el, o); }
+      disconnect() { obs.delete(this); return super.disconnect(); }
+    };
+    EventTarget.prototype.addEventListener = function (type, fn, o) { if (type === "scroll" && isQuick(this)) lis.add(fn); return addL.call(this, type, fn, o); };
+    EventTarget.prototype.removeEventListener = function (type, fn, o) { if (type === "scroll" && isQuick(this)) lis.delete(fn); return delL.call(this, type, fn, o); };
+    const pick = async (value) => { const radios = [...document.querySelectorAll('input[name="inbox-topbar"]')]; radios[value === "strip" ? 1 : 0].click(); await wait(150); };
+    const live = () => obs.size + "/" + lis.size;
+    try {
+      boot({ lanes: [lane({ tabId: "Q4", label: "Cleanup", checkout: "/r/App", phase: "running" })] });
+      await wait(150);
+      const chips = live();
+      await click(".nav", "Settings");
+      await pick("strip");
+      const strip = live();
+      await pick("chips");
+      const back = live();
+      render(null, document.getElementById("app"));
+      await wait(60);
+      const gone = live();
+      return { ok: chips === "1/1" && strip === "0/0" && back === "1/1" && gone === "0/0", detail: JSON.stringify({ chips, strip, back, gone }) };
+    } finally {
+      win.ResizeObserver = Real;
+      EventTarget.prototype.addEventListener = addL;
+      EventTarget.prototype.removeEventListener = delL;
+    }
+  },
   async Q21B() {
     const app = document.getElementById("app"), win = window, Real = win.ResizeObserver;
     const made = [];

@@ -574,6 +574,7 @@ function chipsImpl(ctx) {
   return h(
     "div",
     {
+      key: "quick",
       className: "quick",
       ref: quickRef,
       role: "toolbar",
@@ -1192,7 +1193,11 @@ function threadSectionImpl(ctx, key, label, list, defaultOpen = true, selectable
           title: name2,
           onClick: () => groupPick(list)
         },
-        h("span", { className: "box" }, on === 0 ? "" : on === list.length ? "✓" : "–")
+        h(
+          "span",
+          { className: "box" },
+          on === 0 ? "" : on === list.length ? "✓" : "–"
+        )
       ),
       heading
     ) : heading,
