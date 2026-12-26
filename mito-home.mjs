@@ -35,6 +35,10 @@ function displayTitle(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+// src/ed-off.mjs
+var addonsFrom = () => null;
+var addonsSection = () => null;
+
 // src/config.mjs
 var DEFAULT_AGENT = "Mito";
 function configFrom(vars) {
@@ -44,6 +48,7 @@ function configFrom(vars) {
       boardNotes: true,
       receipts: true,
       rules: true,
+      addons: addonsFrom(),
       provided: false
     };
   const v = vars;
@@ -53,6 +58,7 @@ function configFrom(vars) {
     boardNotes: on("BOARD_NOTES"),
     receipts: on("RECEIPTS"),
     rules: on("RULES"),
+    addons: addonsFrom(),
     provided: true
   };
 }
@@ -518,6 +524,7 @@ function settingsImpl(ctx) {
       }),
       "Show failed and stopped lanes under Updates"
     ),
+    addonsSection(h, cfg),
     h(
       "fieldset",
       null,

@@ -25,3 +25,26 @@ Mito mode is the name for turning on all three board features (`BOARD_NOTES`, `R
 ## Settings inside the inbox
 
 Settings (in the side menu) holds layout (Focus or Split), top bar (quick filters or needs-you strip), Action buttons (Text only, Icons and text, Icons only), relative times, hiding quiet lanes, and showing failed and stopped lanes under Updates (off by default). These are saved in the panel's state, per project. Settings also shows what a reply sends to your agent.
+
+## Ed's install preset
+
+The public build has no helper and runs nothing beyond the Inbox's own Git, sessions and tabs pulses. Ed's add-ons are an install-time preset of the same morph. Source is in `addons/ed/` and is never packed. `npm run build` also writes an Ed bundle to the git-ignored `dist/ed/`.
+
+| Command | Add-ons on | Helper |
+|---|---|---|
+| `node scripts/install.mjs` | none | not declared |
+| `node scripts/install.mjs --mito-mode` | none | not declared |
+| `node scripts/install.mjs --ed` | none | not declared |
+| `node scripts/install.mjs --ed --with todo` | todo | declared, started with `todo` |
+| `node scripts/install.mjs --ed --with todo,docs,muse` | those named | declared, started with `todo docs muse` |
+
+- **Ed's own install** runs Mito mode, and a plain `--ed` leaves `BOARD_NOTES`, `RECEIPTS` and `RULES` off, so the command to use is `node scripts/install.mjs --ed --mito-mode --with todo,docs,muse`. It turns Mito mode on, declares the helper as `bun mito-inbox-helper.mjs todo docs muse`, adds only the todo and docs pulses, and sets `show_failures` on.
+- `--with` takes `todo`, `docs`, `muse`, comma separated, once. It implies `--ed`. An unknown name, a repeated name, a repeated or empty `--with`, `muse` without `docs`, or any argument the installer does not know (including `--with=docs` and stray words) stops the install before anything is written.
+- `--ed` also turns on "Show failed and stopped lanes under Updates" (`show_failures`) as the install default. Your own choice in Settings still wins: Empryo keeps a shared morph's saved state in the project's `.empryo/cells-state.json` and treats the file's `state` only as the starting value, so a reinstall rewrites the starting value and does not touch your saved choice (Empryo's Cells & Morphs docs, "Where your settings live"). Not checked in the live app. A public install leaves it off.
+- An install checks that every file it needs exists, writes them under temporary names, and only then renames them into place. A failed install puts every file back as it was, byte for byte, and removes the temporary files and the folders it made (never one it did not create, and only while empty). If putting a file back fails too, the installer keeps the backup folder, names it in the error and exits with an error, so nothing is lost. An empty `--dir` is refused. The Ed files (bundle, manifest, helper) carry one build id; an install from a set that mixes builds is refused, and staging them is all-or-nothing.
+- The installer will not touch the default folder (`~/.empryo/morphs`) by accident. Inside an Empryo lane (the `EMPRYO_TMP` variable is present, even if empty) it needs an explicit `--dir` that really lies under a `.empryo/tmp` folder; symlinks and letter-case aliases are resolved before the check, and the folder is pinned: if it is swapped for another one while installing, the install stops. With no terminal on stdin it refuses the default folder. From your own terminal, `node scripts/install.mjs --ed --with …` works as before. The install check runs with a temporary `HOME` and fails, naming the file and whether its content or only its time changed, if the real `~/.empryo/morphs/mito-home.*` of the account's home changes (an approved outside write also trips it). The helper file name is fixed (`mito-inbox-helper.mjs`); no manifest chooses what gets copied or removed.
+- Pulses are added only for named add-ons, and the helper's `run` line is `bun mito-inbox-helper.mjs` plus the same names as plain arguments, with `port` and `hint` like Pick Up's. With no names the helper exits.
+- A plain install over an Ed install removes the helper file and writes the public manifest again.
+- `--ed` writes the names of the add-ons that install runs (`none` when empty) into the installed Ed bundle. It is not a variable, so a saved setting cannot change it. To change the add-ons, install again with the command above. The public manifest never has an `ED_` variable.
+- `npm run check` runs `scripts/check-public.mjs`, which fails if the public manifest has a `helper`, a `127.0.0.1` URL or an `ED_` variable, or if the public bundle contains `tuxedo`, `Muse` or the helper port.
+- Settings shows an **Add-ons** section only in an installed Ed bundle, from the names written at install. The public bundle does not contain that code: "Add-ons on: todo, docs" (or "none") and the command that changes them. A public install has no such line.

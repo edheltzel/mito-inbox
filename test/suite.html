@@ -25,7 +25,7 @@ let hookCalls = 0, hookRuns = [];
 const counted = (f) => (...a) => (hookCalls++, f(...a));
 const appHooks = { useState: counted(hooks.useState), useEffect: counted(hooks.useEffect), useMemo: counted(hooks.useMemo), useRef: counted(hooks.useRef), useCallback: counted(hooks.useCallback) };
 options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-const Home = mod({ h, hooks: appHooks, icon, tokens: T });
+let Home = mod({ h, hooks: appHooks, icon, tokens: T });
 const diffedBefore = options.diffed;
 options.diffed = (v) => { if (v.type === Home) { hookRuns.push(hookCalls); hookCalls = 0; } if (diffedBefore) diffedBefore(v); };
 function App() {
@@ -1557,6 +1557,61 @@ const S = {
     await click(".nav", "Settings");
     const text = document.querySelector(".prefs")?.textContent || "";
     return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
+  },
+  async C06() {
+    const source = await fetch("./out/ed/mito-home.mjs").then((r) => r.text(), () => "");
+    const marker = '"@@MITO_ED_ADDONS@@"';
+    const modeMarker = '"@@MITO_ED_MITO_MODE@@"';
+    if (!source.includes(marker)) return { ok: false, detail: "test/out/ed/mito-home.mjs missing or has no marker: run sh test/setup.sh" };
+    const baked = async (names, mito = false) => {
+      const text = names === null ? source : source.replace(marker, JSON.stringify(names)).replace(modeMarker, JSON.stringify(mito ? "on" : "off"));
+      const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+      return (await import(url)).default({ h, hooks: appHooks, icon, tokens: T });
+    };
+    const publicHome = Home;
+    const seen = async (Mod, vars) => {
+      Home = Mod;
+      boot({ vars, lanes: [lane({ tabId: "AD", label: "Add-on run", checkout: "/r/App", phase: "running" })] });
+      await wait();
+      await click(".nav", "Settings");
+      return document.querySelector(".prefs")?.textContent || "";
+    };
+    const section = (text) => (text.match(/Add-ons[^]*?(?=What a reply sends|Never put)/) || [""])[0];
+    const hasLine = (text) => /Add-ons|install\.mjs/.test(text);
+    const asked = { ED_ADDONS: "docs" };
+    const out = {
+      publicPlain: await seen(publicHome, undefined),
+      publicAsked: await seen(publicHome, asked),
+      unbaked: await seen(await baked(null), asked),
+      none: section(await seen(await baked("none"), {})),
+      noneMito: section(await seen(await baked("none", true), {})),
+      list: section(await seen(await baked("todo,docs"), {})),
+      listMito: section(await seen(await baked("todo,docs", true), {})),
+      listMitoVarsOff: section(await seen(await baked("todo,docs", true), { BOARD_NOTES: "off", RECEIPTS: "off", RULES: "off" })),
+      listVarsOn: section(await seen(await baked("todo,docs"), { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" })),
+      all: section(await seen(await baked("todo,docs,muse"), {})),
+      override: section(await seen(await baked("todo"), asked)),
+      legacy: section(await seen(await baked("todo"), null)),
+      legacyUndefined: section(await seen(await baked("todo,docs"), undefined)),
+      markup: section(await seen(await baked("<b>x</b>,todo"), {})),
+    };
+    Home = publicHome;
+    const has = (text, command) => text.includes("node scripts/install.mjs " + command + " (");
+    const checks = {
+      publicNever: !hasLine(out.publicPlain) && !hasLine(out.publicAsked),
+      unbakedQuiet: !hasLine(out.unbaked),
+      none: /Add-ons on: none/.test(out.none) && has(out.none, "--ed --with todo,docs,muse"),
+      noneMito: /Add-ons on: none/.test(out.noneMito) && has(out.noneMito, "--ed --mito-mode --with todo,docs,muse"),
+      list: /Add-ons on: todo, docs(?!,)/.test(out.list) && has(out.list, "--ed --with todo,docs") && !out.list.includes("--mito-mode"),
+      listMito: has(out.listMito, "--ed --mito-mode --with todo,docs"),
+      mitoIsBakedNotVariable: has(out.listMitoVarsOff, "--ed --mito-mode --with todo,docs") && has(out.listVarsOn, "--ed --with todo,docs") && !out.listVarsOn.includes("--mito-mode"),
+      all: /Add-ons on: todo, docs, muse/.test(out.all) && has(out.all, "--ed --with todo,docs,muse"),
+      overrideIgnored: /Add-ons on: ([a-z, ]*?)Change/.exec(out.override)?.[1] === "todo",
+      legacy: /Add-ons on: todo(?!,)/.test(out.legacy) && has(out.legacy, "--ed --with todo"),
+      legacyUndefined: /Add-ons on: todo, docs(?!,)/.test(out.legacyUndefined),
+      markup: !/<b>/.test(out.markup) && /Add-ons on: todo(?!,)/.test(out.markup),
+    };
+    return { ok: Object.values(checks).every(Boolean), detail: JSON.stringify(checks) };
   },
   async A11() {
     const nameOf = (el) => {

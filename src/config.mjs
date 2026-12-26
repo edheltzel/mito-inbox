@@ -1,3 +1,4 @@
+import { addonsFrom } from "./ed.mjs";
 export const DEFAULT_AGENT = "Mito";
 export function configFrom(vars) {
   if (vars === undefined || vars === null)
@@ -6,6 +7,7 @@ export function configFrom(vars) {
       boardNotes: true,
       receipts: true,
       rules: true,
+      addons: addonsFrom(),
       provided: false,
     };
   const v = vars;
@@ -15,6 +17,7 @@ export function configFrom(vars) {
     boardNotes: on("BOARD_NOTES"),
     receipts: on("RECEIPTS"),
     rules: on("RULES"),
+    addons: addonsFrom(),
     provided: true,
   };
 }

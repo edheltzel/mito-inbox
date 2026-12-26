@@ -1,3 +1,4 @@
+import { addonsSection } from "../ed.mjs";
 export function settingsImpl(ctx) {
   const { actionMode, button, cell, cfg, h, icon, refresh, setState } = ctx();
   return h(
@@ -113,6 +114,7 @@ export function settingsImpl(ctx) {
       }),
       "Show failed and stopped lanes under Updates",
     ),
+    addonsSection(h, cfg),
     h(
       "fieldset",
       null,

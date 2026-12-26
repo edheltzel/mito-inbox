@@ -1,0 +1,41 @@
+[
+  {
+    "id": "git",
+    "url": "engine://git/changes",
+    "every": 60,
+    "limit": 400,
+    "paint": false,
+    "map": {
+      "text": "{{path}}"
+    }
+  },
+  {
+    "id": "sessions",
+    "url": "engine://sessions/recent",
+    "every": 60,
+    "limit": 400,
+    "paint": false,
+    "map": {
+      "text": "{{title | default:Session}}",
+      "fields": {
+        "id": "{{id}}",
+        "updatedAt": "{{updatedAt}}",
+        "tabId": "{{tabId}}"
+      }
+    }
+  },
+  {
+    "id": "tabs",
+    "url": "engine://tabs/open",
+    "every": 5,
+    "paint": false,
+    "limit": 400,
+    "map": {
+      "text": "{{tabId | default:unknown}}",
+      "fields": {
+        "tabId": "{{tabId}}",
+        "working": "{{working}}"
+      }
+    }
+  }
+]

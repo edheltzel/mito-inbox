@@ -2,6 +2,7 @@
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
 vendor="$dir/vendor"
+(cd "$dir/.." && node scripts/stage-ed.mjs test)
 if [ -f "$vendor/preact.module.js" ] && [ -f "$vendor/hooks.module.js" ]; then exit 0; fi
 mkdir -p "$vendor"
 if [ -n "$PREACT_DIR" ]; then

@@ -1,0 +1,43 @@
+{
+  "helper": {
+    "runner": "bun",
+    "port": 48792,
+    "hint": "Reads the add-ons named at install on this Mac."
+  },
+  "addons": {
+    "todo": {
+      "pulses": [
+        {
+          "id": "todo",
+          "url": "http://127.0.0.1:48792/todo",
+          "every": 15,
+          "limit": 400,
+          "paint": false,
+          "map": {
+            "id": "{{id}}",
+            "text": "{{text}}"
+          }
+        }
+      ]
+    },
+    "docs": {
+      "pulses": [
+        {
+          "id": "docs",
+          "url": "http://127.0.0.1:48792/docs",
+          "every": 15,
+          "limit": 400,
+          "paint": false,
+          "map": {
+            "id": "{{id}}",
+            "text": "{{text}}"
+          }
+        }
+      ]
+    },
+    "muse": {
+      "requires": ["docs"],
+      "pulses": []
+    }
+  }
+}
