@@ -24,6 +24,26 @@ const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url)
 const worlds = [];
 const children = new Set();
 
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const standIns = () =>
+  worlds.flatMap((root) => {
+    const log = join(root, "bin", "muse.log");
+    return existsSync(log)
+      ? readFileSync(log, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l).pid)
+      : [];
+  });
+
 after(async () => {
   for (const child of children) {
     if (child.exitCode === null && child.signalCode === null) {
@@ -32,7 +52,14 @@ after(async () => {
       await closed;
     }
   }
+  const pids = standIns();
+  const deadline = Date.now() + 3000;
+  while (pids.some(alive) && Date.now() < deadline)
+    await new Promise((r) => setTimeout(r, 50));
+  const leaked = pids.filter(alive);
+  for (const pid of leaked) process.kill(pid, "SIGKILL");
   for (const root of worlds) rmSync(root, { recursive: true, force: true });
+  assert.deepEqual(leaked, [], "stand-in processes outlived the file");
 });
 
 const MUSE_STANDIN = String.raw`
@@ -711,7 +738,10 @@ test("F6: the wrapper given one real path starts the configured Muse with the fi
       "1800",
     ]);
   } finally {
-    c.kill("SIGKILL");
-    if (w.calls()[0]) await gone(w.calls()[0].pid);
+    const closed = new Promise((done) => c.once("close", done));
+    c.kill("SIGTERM");
+    await closed;
+    if (w.calls()[0])
+      assert.ok(await gone(w.calls()[0].pid), "the stand-in outlived the wrapper");
   }
 });
