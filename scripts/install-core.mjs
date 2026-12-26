@@ -182,7 +182,8 @@ export function install(
   const removed = names.length ? [] : [HELPER_FILE];
   const touched = [...files.map(([name]) => name), ...removed];
 
-  const madeDir = !existsSync(dir);
+  const madeDirs = [];
+  for (let at = resolve(dir); !existsSync(at); at = dirname(at)) madeDirs.push(at);
   const token = () => (io.token ? io.token() : randomBytes(6).toString("hex"));
   let root = dir;
   let pinned = null;
@@ -279,15 +280,15 @@ export function install(
       notes.push("could not remove the backup folder " + vault + ": " + error.message);
     }
   }
-  if (failure && madeDir && !keepVault) {
-    try {
-      if (pinned) checkPinned();
-      io.rmdirSync(root);
-    } catch (error) {
-      if (error.code !== "ENOENT")
-        notes.push("could not remove " + dir + ": " + error.message);
+  if (failure && !keepVault)
+    for (const path of madeDirs) {
+      try {
+        io.rmdirSync(path);
+      } catch (error) {
+        if (error.code !== "ENOENT")
+          notes.push("could not remove " + path + ": " + error.message);
+      }
     }
-  }
   if (failure) {
     const lines = [failure.message];
     if (rollbackErrors.length)

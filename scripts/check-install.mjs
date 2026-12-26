@@ -1019,6 +1019,62 @@ for (const empty of ["", "   "]) {
     !cli({ ...hostEnv, HOME: fresh }) && !existsSync(join(fresh, ".empryo")),
   );
 }
+const tree = (root) => {
+  const out = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      out.push(path.slice(root.length));
+      if (statSync(path).isDirectory()) walk(path);
+    }
+  };
+  walk(root);
+  return out.join("\n");
+};
+for (const [label, existing] of [
+  ["a fresh nested destination", []],
+  ["a nested destination whose parent already exists and holds a file", ["keep"]],
+]) {
+  const prepareHome = () => {
+    const home = tmp("nested");
+    if (existing.length) {
+      mkdirSync(join(home, "a"));
+      writeFileSync(join(home, "a", "keep"), "mine");
+    }
+    return home;
+  };
+  const counting = faulty(Infinity);
+  const probeHome = prepareHome();
+  run(["--dir", join(probeHome, "a", "b", "c"), "--ed"], {
+    edSource: edFrom,
+    fs: counting.io,
+  });
+  const total = counting.count();
+  const bad = [];
+  for (let at = 1; at <= total; at++) {
+    const home = prepareHome();
+    const before = tree(home);
+    let threw = false;
+    try {
+      run(["--dir", join(home, "a", "b", "c"), "--ed"], {
+        edSource: edFrom,
+        fs: faulty(at).io,
+      });
+    } catch (error) {
+      threw = /injected failure/.test(error.message);
+    }
+    if (!threw || tree(home) !== before) bad.push(at);
+  }
+  expect(
+    "a failure injected at each of " +
+      total +
+      " steps leaves the whole tree as it was (" +
+      label +
+      ")",
+    total > 0 && bad.length === 0,
+  );
+  if (bad.length) console.log("     failed at steps " + bad.join(","));
+}
 {
   const dir = tmp("roundtrip");
   install(dir, "--ed", "--with", "todo,docs,muse");
