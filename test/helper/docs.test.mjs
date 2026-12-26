@@ -1526,3 +1526,27 @@ test("U12-11: a missing or non-file global list is never created and tuxedo is n
     assert.equal(w.calls().length, 0);
   }
 });
+
+test("U12-12: a route with a tab before todo: is read", async () => {
+  const w = world();
+  const repo = w.repo("mito", planFiles);
+  w.route(repo);
+  w.rows[0].raw = w.rows[0].raw.replace(" todo:", "\ttodo:");
+  w.sync();
+  const out = await readRoutes({ home: w.home, tuxedo: w.standin });
+  assert.equal(out.skipped.length, 0);
+  assert.equal(out.routes.length, 1);
+});
+
+test("U15-17: a fully tab-separated route keeps its name and fallback tag", async () => {
+  const w = world();
+  const repo = w.repo("mito", planFiles);
+  w.route(repo);
+  w.rows[0].raw = w.rows[0].raw.replaceAll(" ", "\t");
+  w.rows[0].projects = [];
+  w.sync();
+  const out = await readRoutes({ home: w.home, tuxedo: w.standin });
+  assert.equal(out.routes.length, 1);
+  assert.equal(out.routes[0].name, "Demo");
+  assert.equal(out.routes[0].tag, "Demo");
+});

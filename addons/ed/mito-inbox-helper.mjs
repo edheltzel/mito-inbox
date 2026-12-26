@@ -88,8 +88,8 @@ function runTuxedo(tuxedo, dir, args, timeout) {
 
 const routeName = (raw) => {
   const words = raw
-    .replace(/^\([A-Z]\) /, "")
-    .split(" ")
+    .replace(/^\([A-Z]\)\s/, "")
+    .split(/\s+/)
     .filter(Boolean);
   const kept = [];
   for (const word of words) {
@@ -152,7 +152,7 @@ export async function readRoutes({ home, tuxedo, timeout = 2000 }) {
     if (row.done || !(row.contexts || []).includes("route")) continue;
     const skip = (reason) =>
       skipped.push({ name: routeName(row.raw), line: row.raw, reason });
-    const found = /(?:^| )todo:(\S+)/.exec(row.raw);
+    const found = /(?:^|\s)todo:(\S+)/.exec(row.raw);
     if (!found) {
       skip("no todo: path");
       continue;
