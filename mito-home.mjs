@@ -4775,11 +4775,11 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       nav("Settings", "sliders-horizontal", 2)
     )
   ];
-  const rail = h("nav", { "aria-label": "Folders" }, railBody(false), footer());
+  const rail = h("nav", { "aria-label": "Folders" }, ...railBody(false), footer());
   const navSheet = h(
     "nav",
     { className: "navSheet", "aria-label": "Inbox menu" },
-    railBody(true)
+    ...railBody(true)
   );
   const here = [
     folder === 0 ? activeFilters ? "Inbox · filtered" : "Inbox" : title
