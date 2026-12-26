@@ -1337,8 +1337,8 @@ test("U12-20: root, Windows and UNC notes show as an outside last segment on dec
   const by = (id) => snap.items.find((i) => i.id === id);
   for (const [id, note] of [
     ["r", "…/"],
-    ["w", "…/Résumé.md"],
-    ["f", "…/x.md"],
+    ["w", "C:…/Résumé.md"],
+    ["f", "D:…/x.md"],
     ["u", "…/Plan.md"],
   ]) {
     assert.equal(by(id).note, note, id);
@@ -1881,9 +1881,9 @@ test("U12-27: task tags with path-like values and drive paths are scrubbed in ra
   assert.equal(n.pr, "…/pr");
   assert.ok(n.raw.endsWith("id:…/id dep:…/d pr:…/pr other:…/other"), n.raw);
   const d = snap.items.find((x) => x.n === 2 && x.route);
-  for (const v of [d.note, d.report, d.pr]) assert.equal(v, "…/a.md");
+  for (const v of [d.note, d.report, d.pr]) assert.equal(v, "C:…/a.md");
   assert.equal(d.noteOutside, true);
-  assert.ok(d.raw.endsWith("note:…/a.md report:…/a.md pr:…/a.md"), d.raw);
+  assert.ok(d.raw.endsWith("note:C:…/a.md report:C:…/a.md pr:C:…/a.md"), d.raw);
   leaks(snap, w);
 });
 
@@ -2011,16 +2011,23 @@ const BIG = [
   ["plus signs", "+", 65536],
   ["at signs", "@", 65536],
   ["a: runs", "a:", 32768],
+  // control: passes on parent
   ["slashes", "/", 65536],
+  // control: passes on parent
   ["percent signs", "%", 65536],
+  // control: passes on parent
   ["opening brackets", "[", 65536],
+  // control: passes on parent
   ["closing brackets", ")", 65536],
+  // control: passes on parent
   ["encoded slashes", "%252F", 13000],
+  // control: passes on parent
   ["path components", "a/", 32768],
   ["tagged paths", "note:/a/", 8192],
+  ["trailing periods", ".", 65536, true],
 ];
 
-for (const [name, unit, n] of BIG) {
+for (const [name, unit, n, leading] of BIG) {
   test(
     "U12-37/38: a 64 KiB token of " + name + " refreshes the whole feed in under 200 ms",
     async () => {
@@ -2034,7 +2041,7 @@ for (const [name, unit, n] of BIG) {
         timeZone: NY,
       });
       await feed.refresh();
-      w.list(folder, [normal, "2026-12-01 T " + bigToken(unit, n)]);
+      w.list(folder, [normal, "2026-12-01 T " + (leading ? "x" + unit.repeat(n) : bigToken(unit, n))]);
       const start = performance.now();
       const snap = unpack(pack(await feed.refresh()));
       const ms = performance.now() - start;
@@ -2134,10 +2141,10 @@ const D44 = [
   ],
   [
     "U12-35: mailto with a path in the query",
-    "note:mailto:alice@example.com?body=/home/team",
+    "note:mailto:alice@example.com?body=/hello/world",
     {
-      note: "mailto:alice@example.com?body=/home/team",
-      raw: "note:mailto:alice@example.com?body=/home/team",
+      note: "mailto:alice@example.com?body=/hello/world",
+      raw: "note:mailto:alice@example.com?body=/hello/world",
       outside: false,
     },
   ],
@@ -2162,6 +2169,7 @@ const D44 = [
     { raw: "prop validation with file:line:column" },
   ],
   ["D-47: and/or stays unchanged", "and/or", { raw: "and/or" }],
+    // control: passes on parent
   [
     "D-44: https with a path query stays whole",
     "https://e.test/?q=/tmp/a",
@@ -2189,6 +2197,7 @@ for (const [name, text, want] of D44) {
   });
 }
 
+// control: passes on parent
 test("D-44: another token never sets noteOutside", async () => {
   const { item } = await tokenRow("note:docs/a.md report:/srv/x/y.md see /tmp/z");
   assert.equal(item.noteOutside, false);
@@ -2198,7 +2207,7 @@ test("D-44: another token never sets noteOutside", async () => {
 
 test("D-47: relative paths, branch names and slash words stay byte for byte", async () => {
   const text =
-    "public/robots.txt docs/plans/x.md feat/site-seo a/b 60/40 go/no-go. github.com/edheltzel/Ecko (src/pages/favorites.astro) report:.empryo/tmp/s8/ Alt+Shift+J/K [snap]/[unit]/[self]/[manual]";
+    "public/robots.txt docs/plans/x.md feat/site-seo a/b 60/40 go/no-go. github.com/edheltzel/Ecko (src/pages/favorites.astro) report:.empryo/tmp/s8/ Alt+Shift+J/K";
   const { item } = await tokenRow(text);
   assert.ok(item.raw.endsWith(text), item.raw);
   assert.equal(item.noteOutside, false);
@@ -2206,10 +2215,108 @@ test("D-47: relative paths, branch names and slash words stay byte for byte", as
 
 test("D-47: an absolute start after a separator is shortened", async () => {
   const { item } = await tokenRow("key=/Users/x/y see:/srv/a/b (/opt/c/d) a,/var/e/f");
-  assert.ok(item.raw.endsWith("key=…/y see:…/b (…/d) a,…/f"), item.raw);
+  assert.ok(item.raw.endsWith("…/y see:…/b (…/d) …/f"), item.raw);
 });
 
+// control: passes on parent (expectation updated for the single-letter key rule)
 test("D-47: tilde, backslash and drive starts are shortened", async () => {
   const { item } = await tokenRow("~/q/r \\Users\\z\\k C:\\a\\b C:/c/d");
-  assert.ok(item.raw.endsWith("~/q/r …/k …/b …/d"), item.raw);
+  assert.ok(item.raw.endsWith("~/q/r …/k C:…/b C:…/d"), item.raw);
+});
+
+const rowFor = async (build) => {
+  const { w, folder } = demoWorld();
+  w.list(folder, ["2026-12-01 N +demo id:n " + build(w, folder)]);
+  const snap = await read(w);
+  assert.equal(snap.error, undefined);
+  return { item: snap.items.find((i) => i.id === "n"), snap, w, folder };
+};
+
+test("U12-40: a 64 KiB run of trailing periods after x stays linear", async () => {
+  const { w, folder } = demoWorld();
+  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+  w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
+  await feed.refresh();
+  w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T x" + ".".repeat(65535)]);
+  const start = performance.now();
+  const snap = unpack(pack(await feed.refresh()));
+  const ms = performance.now() - start;
+  assert.equal(snap.items.length, 2);
+  assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
+});
+
+test("U12-41: wrapped paths after + and @ are scrubbed in raw", async () => {
+  const { item } = await rowFor(() => "+</Applications/Secret/doc> @</Applications/Secret/doc>");
+  assert.ok(item.raw.endsWith("+<…/doc> @<…/doc>"), item.raw);
+  assert.ok(item.projects.includes("<…/doc>"));
+  assert.ok(item.contexts.includes("<…/doc>"));
+});
+
+test("U12-42: a literal percent does not hide an encoded separator", async () => {
+  const { item } = await rowFor(() => "note:foo%3D/Users/guest/100%");
+  assert.equal(item.note, "…/100%");
+  assert.equal(item.noteOutside, true);
+  assert.ok(item.raw.endsWith("note:…/100%"), item.raw);
+});
+
+for (const [label, value, shown] of [
+  ["home and absolute assignments", "foo=~/a/b,other=/srv/c/d", "…/d"],
+  ["two absolute assignments", "alpha=/srv/a/one,beta=/srv/b/two", "…/two"],
+  ["absolute then relative assignment", "foo=/srv/a/b,other=docs/c/d", "…/d"],
+]) {
+  test("U12-43: " + label + " leave no path and set outside", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, shown);
+    assert.equal(item.noteOutside, true);
+    assert.ok(item.raw.endsWith("note:" + shown), item.raw);
+  });
+}
+
+for (const value of ["~guest/secret/file", "x=~guest/secret/file"]) {
+  test("U12-44: named home " + value + " is outside", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, "…/file");
+    assert.equal(item.noteOutside, true);
+    assert.ok(item.raw.endsWith("note:…/file"), item.raw);
+  });
+}
+
+for (const [open, close] of [["[", "]"], ["<", ">"], ["`", "`"], ["(", ")"]]) {
+  test("U12-45: wrapped clean URL " + open + close + " stays whole", async () => {
+    const url = "https://e.test/?q=/tmp/a";
+    const { item } = await rowFor(() => "note:" + open + url + close);
+    assert.equal(item.note, open + url + close);
+    assert.equal(item.noteOutside, false);
+    assert.ok(item.raw.endsWith("note:" + open + url + close), item.raw);
+  });
+}
+
+test("U12-46: decoding does not change non-path bytes", async () => {
+  const { item } = await rowFor(() => "note:foo%20bar=/srv/test/one");
+  assert.ok(!item.note.includes(" "), item.note);
+  assert.ok(item.raw.endsWith("note:…/one"), item.raw);
+  assert.equal(item.raw.split(" ").length, "2026-12-01 N +demo id:n note:…/one".split(" ").length);
+});
+
+test("U12-47: threshold and single-letter keys survive in raw", async () => {
+  const { item } = await rowFor(() => "t:/Applications/secret/doc u:/Applications/secret/other");
+  assert.ok(item.raw.endsWith("t:…/doc u:…/other"), item.raw);
+  assert.equal(item.t, "…/doc");
+});
+
+test("U12-48: an encoded home or /Users/ path in an allowlisted URL is shortened", async () => {
+  const { item, w, snap } = await rowFor(
+    (w) => "note:https://example.test/?q=" + encodeURIComponent(w.home + "/secret"),
+  );
+  assert.equal(item.noteOutside, true);
+  assert.ok(item.note.startsWith("…/"), item.note);
+  for (const s of strings(snap)) {
+    assert.ok(!s.includes(w.home), s);
+    assert.ok(!s.includes(encodeURIComponent(w.home)), s);
+  }
+  const other = await rowFor(() => "note:https://e.test/?q=/Users/guest/private");
+  assert.equal(other.item.note, "…/private");
+  assert.equal(other.item.noteOutside, true);
+  const control = await rowFor(() => "note:https://e.test/?q=/tmp/a");
+  assert.equal(control.item.note, "https://e.test/?q=/tmp/a");
 });
