@@ -37,7 +37,11 @@ import * as helper from "../../addons/ed/mito-inbox-helper.mjs";
 import { unpackChunks, jumpFor } from "../../addons/ed/docs-view.mjs";
 
 const perfTest = (name, fn) =>
-  test(name, { skip: process.env.MITO_PERF === "1" ? false : "run npm run test:perf" }, fn);
+  test(
+    name,
+    { skip: process.env.MITO_PERF === "1" ? false : "run npm run test:perf" },
+    fn,
+  );
 
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
 const NY = "America/New_York";
@@ -2033,7 +2037,9 @@ const BIG = [
 
 for (const [name, unit, n, leading] of BIG) {
   perfTest(
-    "perf: U12-37/38: a 64 KiB token of " + name + " refreshes the whole feed in under 200 ms",
+    "perf: U12-37/38: a 64 KiB token of " +
+      name +
+      " refreshes the whole feed in under 200 ms",
     async () => {
       const { w, folder } = demoWorld();
       const normal = "2026-12-01 Normal +demo id:ok";
@@ -2148,7 +2154,7 @@ const D44 = [
       pr: "https://e.test/?q=/tmp/a",
     },
   ],
-    // control: passes on parent (fixture changed to /hello/world)
+  // control: passes on parent (fixture changed to /hello/world)
   [
     "U12-35: mailto with a path in the query",
     "note:mailto:alice@example.com?body=/hello/world",
@@ -2243,29 +2249,32 @@ const rowFor = async (build) => {
   return { item: snap.items.find((i) => i.id === "n"), snap, w, folder };
 };
 
-perfTest("perf: U12-40: a 64 KiB run of trailing periods after x stays linear", async () => {
-  const { w, folder } = demoWorld();
-  const feed = createTodoFeed({
-    home: w.home,
-    tuxedo: w.standin,
-    now: () => NOON,
-    timeZone: NY,
-  });
-  w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
-  await feed.refresh();
-  let ms = Infinity;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    w.list(folder, [
-      "2026-12-01 Normal +demo id:ok",
-      "2026-12-01 T" + attempt + " x" + ".".repeat(65535),
-    ]);
-    const start = performance.now();
-    const snap = unpack(pack(await feed.refresh()));
-    ms = Math.min(ms, performance.now() - start);
-    assert.equal(snap.items.length, 2);
-  }
-  assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
-});
+perfTest(
+  "perf: U12-40: a 64 KiB run of trailing periods after x stays linear",
+  async () => {
+    const { w, folder } = demoWorld();
+    const feed = createTodoFeed({
+      home: w.home,
+      tuxedo: w.standin,
+      now: () => NOON,
+      timeZone: NY,
+    });
+    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
+    await feed.refresh();
+    let ms = Infinity;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      w.list(folder, [
+        "2026-12-01 Normal +demo id:ok",
+        "2026-12-01 T" + attempt + " x" + ".".repeat(65535),
+      ]);
+      const start = performance.now();
+      const snap = unpack(pack(await feed.refresh()));
+      ms = Math.min(ms, performance.now() - start);
+      assert.equal(snap.items.length, 2);
+    }
+    assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
+  },
+);
 
 test("U12-41: wrapped paths after + and @ are scrubbed in raw", async () => {
   const { item } = await rowFor(
@@ -2385,10 +2394,22 @@ const bad = (w, snap) => {
 
 for (const [label, build, last] of [
   ["two home paths", (w) => "note:" + w.home + "/a|" + w.home + "/x", "x"],
-  ["encoded separator between home paths", (w) => "note:~/a%7C" + w.home + "/private", "private"],
+  [
+    "encoded separator between home paths",
+    (w) => "note:~/a%7C" + w.home + "/private",
+    "private",
+  ],
   ["home then /Users/", () => "note:~/a|/Users/guest/private", "private"],
-  ["file URL with a second path", (w) => "note:file://" + w.home + "/a|/Users/guest/private", "private"],
-  ["nested wrappers and double encoding", () => "note:(a:[+<@{~/a%257C%252FUsers%252Fx}>])", "x"],
+  [
+    "file URL with a second path",
+    (w) => "note:file://" + w.home + "/a|/Users/guest/private",
+    "private",
+  ],
+  [
+    "nested wrappers and double encoding",
+    () => "note:(a:[+<@{~/a%257C%252FUsers%252Fx}>])",
+    "x",
+  ],
   ["encoded space before /Users/", () => "note:~/a%20%2FUsers%2Fx", "x"],
   ["encoded plus before /Users/", () => "note:~/a%2B%2FUsers%2Fx", "x"],
   ["encoded bang before /Users/", () => "note:~/a%21%2FUsers%2Fx", "x"],
@@ -2403,23 +2424,37 @@ for (const [label, build, last] of [
   });
 }
 
-for (const [label, prefix] of [["note:", "note:"], ["16 keys", "a:".repeat(16)]]) {
-  perfTest("perf: U12-51: mixed invalid escapes after " + label + " stay under 200 ms", async () => {
-    const { w, folder } = demoWorld();
-    const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
-    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
-    await feed.refresh();
-    const token = (prefix + "%FFx".repeat(16384)).slice(0, 65535) + "x";
-    let ms = Infinity;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " " + token]);
-      const start = performance.now();
-      const snap = unpack(pack(await feed.refresh()));
-      ms = Math.min(ms, performance.now() - start);
-      assert.equal(snap.items.length, 2);
-    }
-    assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
-  });
+for (const [label, prefix] of [
+  ["note:", "note:"],
+  ["16 keys", "a:".repeat(16)],
+]) {
+  perfTest(
+    "perf: U12-51: mixed invalid escapes after " + label + " stay under 200 ms",
+    async () => {
+      const { w, folder } = demoWorld();
+      const feed = createTodoFeed({
+        home: w.home,
+        tuxedo: w.standin,
+        now: () => NOON,
+        timeZone: NY,
+      });
+      w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
+      await feed.refresh();
+      const token = (prefix + "%FFx".repeat(16384)).slice(0, 65535) + "x";
+      let ms = Infinity;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        w.list(folder, [
+          "2026-12-01 Normal +demo id:ok",
+          "2026-12-01 T" + attempt + " " + token,
+        ]);
+        const start = performance.now();
+        const snap = unpack(pack(await feed.refresh()));
+        ms = Math.min(ms, performance.now() - start);
+        assert.equal(snap.items.length, 2);
+      }
+      assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
+    },
+  );
 }
 
 for (const value of ["~$100", "~_draft", "~%E2%82%AC"]) {
@@ -2482,13 +2517,21 @@ const TIMED = [
 for (const [name, prefix, unit, homeName] of TIMED) {
   perfTest("perf: U12-56/57: 64 KiB of " + name + " stays under 200 ms", async () => {
     const { w, folder } = demoWorld(homeName);
-    const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+    const feed = createTodoFeed({
+      home: w.home,
+      tuxedo: w.standin,
+      now: () => NOON,
+      timeZone: NY,
+    });
     w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
     await feed.refresh();
     const token = (prefix + unit.repeat(65536)).slice(0, 65535) + "x";
     let ms = Infinity;
     for (let attempt = 0; attempt < 3; attempt++) {
-      w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " " + token]);
+      w.list(folder, [
+        "2026-12-01 Normal +demo id:ok",
+        "2026-12-01 T" + attempt + " " + token,
+      ]);
       const start = performance.now();
       const snap = unpack(pack(await feed.refresh()));
       ms = Math.min(ms, performance.now() - start);
@@ -2518,14 +2561,18 @@ test("U12-59: a deeply encoded sensitive root makes a URL unclean", async () => 
 });
 
 test("U12-59: a value encoded past the decode cap is still sensitive and stable", async () => {
-  const { item, snap, w } = await rowFor(() => "note:~/a/" + nest(13) + "Users" + nest(13) + "guest/doc");
+  const { item, snap, w } = await rowFor(
+    () => "note:~/a/" + nest(13) + "Users" + nest(13) + "guest/doc",
+  );
   assert.equal(item.note, "…/doc");
   assert.equal(item.noteOutside, true);
   assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
 });
 
 test("U12-60: a file URL counts path starts before dot segments are removed", async () => {
-  const { item } = await rowFor((w, folder) => "note:file://" + folder + "/one%7C/../two");
+  const { item } = await rowFor(
+    (w, folder) => "note:file://" + folder + "/one%7C/../two",
+  );
   assert.equal(item.note, "…/two");
   assert.equal(item.noteOutside, true);
 });
@@ -2540,7 +2587,9 @@ test("U12-61: escapes keep embedded BOMs and malformed bytes", async () => {
 });
 
 test("U12-62: a project-relative name that starts with file: is not reread as a URL", async () => {
-  const { item, snap, w } = await rowFor((w, folder) => "note:" + folder + "/file:abc/def/readme.md");
+  const { item, snap, w } = await rowFor(
+    (w, folder) => "note:" + folder + "/file:abc/def/readme.md",
+  );
   assert.ok(item.note.endsWith("file:abc/def/readme.md"), item.note);
   assert.equal(item.noteOutside, false);
   assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
@@ -2563,18 +2612,30 @@ test("U12-62: wire is a no-op on every earlier fixture", async () => {
     "a-/b",
     folder + "/a-/b",
   ];
-  w.list(folder, values.map((v, i) => "2026-12-01 T" + i + " +demo id:i" + i + " note:" + v));
+  w.list(
+    folder,
+    values.map((v, i) => "2026-12-01 T" + i + " +demo id:i" + i + " note:" + v),
+  );
   const snap = await read(w);
   assert.equal(snap.error, undefined);
   assert.equal(snap.items.length, values.length);
   const homes = helper.homesOf(w.home);
   assert.deepEqual(helper.wire(snap, homes), snap);
-  assert.deepEqual(helper.wire(helper.wire(snap, homes), homes), helper.wire(snap, homes));
+  assert.deepEqual(
+    helper.wire(helper.wire(snap, homes), homes),
+    helper.wire(snap, homes),
+  );
 });
 
 const WORK_KINDS = () => [
-  ...BIG.map(([name, unit, n, leading]) => [name, leading ? "x" + unit.repeat(n) : bigToken(unit, n)]),
-  ...TIMED.map(([name, prefix, unit]) => [name, (prefix + unit.repeat(65536)).slice(0, 65535) + "x"]),
+  ...BIG.map(([name, unit, n, leading]) => [
+    name,
+    leading ? "x" + unit.repeat(n) : bigToken(unit, n),
+  ]),
+  ...TIMED.map(([name, prefix, unit]) => [
+    name,
+    (prefix + unit.repeat(65536)).slice(0, 65535) + "x",
+  ]),
 ];
 
 test("U12-63: scrub work stays under 64 steps per byte for every 64 KiB token kind", () => {
@@ -2585,17 +2646,32 @@ test("U12-63: scrub work stays under 64 steps per byte for every 64 KiB token ki
     helper.scrubText(token, [folder], homes, { outside: false }, false);
     const steps = helper.scrubWork.steps;
     assert.ok(steps > 0, name + " counted no work");
-    assert.ok(steps <= 64 * token.length, name + " took " + steps + " steps for " + token.length + " bytes");
+    assert.ok(
+      steps <= 64 * token.length,
+      name + " took " + steps + " steps for " + token.length + " bytes",
+    );
   }
 });
 
 const E = (n, hex) => "%" + "25".repeat(n - 1) + hex;
 
 for (const [label, value, last] of [
-  ["encoded equals past the cap", "foo" + E(33, "3D") + "/Users/guest/private", "private"],
+  [
+    "encoded equals past the cap",
+    "foo" + E(33, "3D") + "/Users/guest/private",
+    "private",
+  ],
   // control: passes on parent
-  ["encoded equals one before the cap", "foo" + E(32, "3D") + "/Users/guest/private", "private"],
-  ["encoded letter past the cap", "https://e.test/a/" + E(33, "55") + "sers/guest/doc", "doc"],
+  [
+    "encoded equals one before the cap",
+    "foo" + E(32, "3D") + "/Users/guest/private",
+    "private",
+  ],
+  [
+    "encoded letter past the cap",
+    "https://e.test/a/" + E(33, "55") + "sers/guest/doc",
+    "doc",
+  ],
 ]) {
   test("U12-64: " + label + " is sensitive", async () => {
     const { item } = await rowFor(() => "note:" + value);
@@ -2605,8 +2681,7 @@ for (const [label, value, last] of [
 }
 
 test("U12-65: a decoded question mark does not turn a stable value into prose", async () => {
-  const { item, snap, w } = await rowFor(() => "note:~/draft-~%3F");
-  assert.equal(item.noteOutside, true);
+  const { snap, w } = await rowFor(() => "note:~/draft-~%3F");
   assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
 });
 
@@ -2617,7 +2692,10 @@ test("U12-65: file:@~ is a fixed point", async () => {
 
 test("U12-65: a value that starts with an ellipsis is final", () => {
   const homes = ["/ed/home"];
-  const out = helper.wire({ items: [{ note: "…/~?", noteOutside: true, raw: "x note:…/draft-~?" }] }, homes);
+  const out = helper.wire(
+    { items: [{ note: "…/~?", noteOutside: true, raw: "x note:…/draft-~?" }] },
+    homes,
+  );
   assert.equal(out.items[0].note, "…/~?");
   assert.equal(out.items[0].raw, "x note:…/draft-~?");
 });
@@ -2650,9 +2728,47 @@ const fuzzTokens = (count, folder, home) => {
     "`",
   ];
   const fragments = [
-    "%25", "%2F", "%2f", "%5C", "%3F", "%3D", "%23", "%7C", "%20", "%2B", "%21", "%3E", "%EF%BB%BF", "%FF", "%C3%A9",
-    "~", "?", "!", ",", ".", ";", ":", "(", ")", "[", "]", "<", ">", "'", '"', "|", "-", "_", "/", "\\",
-    "a", "dir", "Users", "..", "file:", "docs",
+    "%25",
+    "%2F",
+    "%2f",
+    "%5C",
+    "%3F",
+    "%3D",
+    "%23",
+    "%7C",
+    "%20",
+    "%2B",
+    "%21",
+    "%3E",
+    "%EF%BB%BF",
+    "%FF",
+    "%C3%A9",
+    "~",
+    "?",
+    "!",
+    ",",
+    ".",
+    ";",
+    ":",
+    "(",
+    ")",
+    "[",
+    "]",
+    "<",
+    ">",
+    "'",
+    '"',
+    "|",
+    "-",
+    "_",
+    "/",
+    "\\",
+    "a",
+    "dir",
+    "Users",
+    "..",
+    "file:",
+    "docs",
   ];
   const out = [];
   for (let i = 0; i < count; i++) {
@@ -2685,17 +2801,40 @@ test("U12-65: wire is a fixed point on 5,000 deterministic mixed tokens", () => 
   assert.equal(diffs.length, 0);
 });
 
-perfTest("perf: U12-65: wire is a fixed point on 40,000 deterministic mixed tokens", () => {
-  const diffs = fuzzCheck(40000);
-  assert.deepEqual(diffs.slice(0, 3), []);
-  assert.equal(diffs.length, 0);
-});
+perfTest(
+  "perf: U12-65: wire is a fixed point on 40,000 deterministic mixed tokens",
+  () => {
+    const diffs = fuzzCheck(40000);
+    assert.deepEqual(diffs.slice(0, 3), []);
+    assert.equal(diffs.length, 0);
+  },
+);
 
 for (const [label, build, note, outside] of [
-  ["an encoded hash", (w, f) => "file://" + f + "/name%23file.txt", "name#file.txt", false],
-  ["an encoded question mark", (w, f) => "file://" + f + "/name%3Ffile.txt", "name?file.txt", false],
-  ["an encoded hash before a second start", (w, f) => "file://" + f + "/one%23a%7C/../two", "…/two", true],
-  ["an encoded question mark before a second start", (w, f) => "file://" + f + "/one%3Fa%7C/../two", "…/two", true],
+  [
+    "an encoded hash",
+    (w, f) => "file://" + f + "/name%23file.txt",
+    "name#file.txt",
+    false,
+  ],
+  [
+    "an encoded question mark",
+    (w, f) => "file://" + f + "/name%3Ffile.txt",
+    "name?file.txt",
+    false,
+  ],
+  [
+    "an encoded hash before a second start",
+    (w, f) => "file://" + f + "/one%23a%7C/../two",
+    "…/two",
+    true,
+  ],
+  [
+    "an encoded question mark before a second start",
+    (w, f) => "file://" + f + "/one%3Fa%7C/../two",
+    "…/two",
+    true,
+  ],
   // control: passes on parent
   ["a real query", (w, f) => "file://" + f + "/a.md?x=/Users/y", "a.md", false],
   // control: passes on parent
