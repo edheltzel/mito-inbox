@@ -8,7 +8,7 @@ export function statusRowImpl(ctx) {
     button(
       {
         className: "nav",
-        title: "Ask " + agent + " for a status check",
+        "aria-label": "Ask " + agent + " for a status check",
         "data-tip": "Ask " + agent + " for a status check",
         onClick: (e) => send("Status check", e.currentTarget),
       },
@@ -21,7 +21,6 @@ export function statusRowImpl(ctx) {
         "aria-haspopup": "menu",
         "aria-expanded": expanded,
         "aria-label": "Regroup a project",
-        title: "Regroup a project",
         "data-tip": "Regroup a project",
         onClick: toggle,
       },

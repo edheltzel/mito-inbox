@@ -3071,8 +3071,8 @@ const S = {
     const health = document.querySelector(".layout > nav .health");
     const above = (a, b) => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const sameHeight = !!main && !!settings && Math.round(main.getBoundingClientRect().height) === Math.round(settings.getBoundingClientRect().height);
-    const ok = items.indexOf("Status check") === 0 && above(main, decisions) && above(decisions, settings) && above(main, health) && !!main.title && !!more && !!more.title && more.getAttribute("aria-label") === "Regroup a project" && more.getAttribute("aria-expanded") === "false" && !!main.querySelector("[data-icon]") && sameHeight && main.tabIndex >= 0 && more.tabIndex >= 0;
-    return { ok, detail: JSON.stringify({ items, sameHeight, title: main?.title, more: more?.outerHTML.slice(0, 120) }) };
+    const ok = items.indexOf("Status check") === 0 && above(main, decisions) && above(decisions, settings) && above(main, health) && /status check/i.test(main.getAttribute("aria-label") || "") && !main.hasAttribute("title") && !!more && !more.hasAttribute("title") && more.getAttribute("aria-label") === "Regroup a project" && more.getAttribute("aria-expanded") === "false" && !!main.querySelector("[data-icon]") && sameHeight && main.tabIndex >= 0 && more.tabIndex >= 0;
+    return { ok, detail: JSON.stringify({ items, sameHeight, title: main?.getAttribute("aria-label"), more: more?.outerHTML.slice(0, 120) }) };
   },
   async U21B() {
     boot({ lanes: [lane({ tabId: "U1", label: "Work", checkout: "/r/App", phase: "running" })] });
@@ -3306,6 +3306,72 @@ const S = {
       const sheetMainOk = document.activeElement === toggle;
       const afterSheetMain = where();
       return { ok: firstOk && regroupOk && mainOk && sheetMenuOk && sheetMainOk, detail: JSON.stringify({ afterFirst, afterRegroup, mainOk, afterSheetMenu, afterSheetMain }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21L() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo", "Charlie"].map((p, i) => lane({ tabId: "L" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.focus();
+      more.click();
+      await wait(300);
+      const items = () => [...document.querySelectorAll(".statusMenu button")];
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await wait();
+      const before = items().indexOf(document.activeElement);
+      const topBefore = document.querySelector(".statusMenu").getBoundingClientRect().top;
+      const row = more.closest(".navItemRow");
+      row.style.position = "relative";
+      row.style.top = "-30px";
+      window.dispatchEvent(new Event("resize"));
+      await wait(300);
+      const menu = document.querySelector(".statusMenu");
+      const after = items().indexOf(document.activeElement);
+      const moved = !!menu && Math.round(menu.getBoundingClientRect().top) !== Math.round(topBefore);
+      window.__intents = [];
+      document.activeElement.click();
+      await wait(200);
+      const text = window.__intents.map((i) => i.text);
+      return { ok: before === 1 && after === 1 && moved && text.length === 1 && text[0].startsWith("Regroup "), detail: JSON.stringify({ before, after, moved, text }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21M() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "T" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    try {
+      app.style.width = "345px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const more = document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]');
+      const main = document.querySelector(".navSheet .footNav .navItemRow .nav");
+      more.focus();
+      await wait(100);
+      const closedTip = getComputedStyle(more, "::after").content + getComputedStyle(more, "::after").display;
+      more.click();
+      await wait(300);
+      more.focus();
+      await wait(100);
+      const expanded = more.getAttribute("aria-expanded") === "true";
+      const openMore = getComputedStyle(more, "::after").display;
+      const openMain = getComputedStyle(main, "::after").display;
+      return { ok: /Regroup a project.*(?<!none)$/.test(closedTip) && expanded && openMore === "none" && openMain === "none", detail: JSON.stringify({ closedTip, expanded, openMore, openMain }) };
     } finally {
       app.style.width = "";
       style.remove();

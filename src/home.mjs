@@ -98,7 +98,8 @@ export default ({ h, hooks, icon, tokens }) =>
       el.style.left = left - origin.left + "px";
       el.style.top = top - origin.top + "px";
       el.style.visibility = "visible";
-      el.querySelector("button")?.focus({ preventScroll: true });
+      if (!el.contains(doc.activeElement))
+        el.querySelector("button")?.focus({ preventScroll: true });
       const outside = (e) => !el.contains(e.target) && !e.target.closest?.(".navItemRow");
       const dismiss = (e) => {
         if (outside(e)) setStatusAt(null);

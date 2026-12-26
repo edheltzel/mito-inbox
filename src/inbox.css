@@ -926,6 +926,9 @@
   left: auto;
   right: 0;
 }
+.home nav .footNav:has(.more[aria-expanded="true"]) [data-tip]::after {
+  display: none;
+}
 .home .statusMenu {
   position: fixed;
   visibility: hidden;
