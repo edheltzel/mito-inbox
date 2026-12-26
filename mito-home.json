@@ -108,6 +108,20 @@
       "open": "extension:inbox-page"
     }
   ],
+  "reshape": {
+    "mitoTree": {
+      "project": {
+        "actions": [
+          {
+            "id": "open-inbox",
+            "label": "Open Inbox",
+            "at": "row",
+            "open": "extension:inbox-page"
+          }
+        ]
+      }
+    }
+  },
   "intents": {
     "hide": {
       "layout": {

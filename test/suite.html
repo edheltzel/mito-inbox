@@ -2337,6 +2337,29 @@ const S = {
     const line = document.querySelector(".handoffsView .planLine")?.textContent || "";
     return { ok: state.view === "handoffs" && /no handoff list/.test(line) && !/later update/.test(line), detail: JSON.stringify({ view: state.view, line }) };
   },
+  async U18A() {
+    const rule = { mitoTree: { project: { actions: [{ id: "open-inbox", label: "Open Inbox", at: "row", open: "extension:inbox-page" }] } } };
+    const rs = manifest.reshape || {};
+    const kinds = Object.keys(rs.mitoTree || {});
+    const rules = Object.keys(rs.mitoTree?.project || {});
+    return { ok: JSON.stringify(rs) === JSON.stringify(rule) && kinds.length === 1 && rules.length === 1 && !("replace" in (rs.mitoTree || {})) && !("shape" in (rs.mitoTree || {})), detail: JSON.stringify({ reshape: rs }) };
+  },
+  async U18B() {
+    const keys = Object.keys(manifest);
+    const before = ["schemaVersion", "runtime", "minRuntime", "version", "name", "description", "fallbackText", "vars", "requires", "reads", "events", "surface", "extensions", "reflexes", "intents", "pulses", "state", "chrome"];
+    const added = keys.filter((k) => !before.includes(k));
+    const ok = JSON.stringify(added) === JSON.stringify(["reshape"]) && Object.keys(manifest.state).length === 9 && manifest.reads.length === 10 && manifest.events.length === 3 && !("acts" in manifest) && !("popups" in manifest) && manifest.runtime === 3 && manifest.minRuntime === 3;
+    return { ok, detail: JSON.stringify({ added, state: Object.keys(manifest.state).length, reads: manifest.reads.length, events: manifest.events.length, acts: manifest.acts, popups: manifest.popups }) };
+  },
+  async U18C() {
+    const action = manifest.reshape?.mitoTree?.project?.actions?.[0];
+    const opened = [];
+    const press = (a) => { if (a.open) opened.push(a.open); };
+    if (action) press(action);
+    const target = (opened[0] || "").replace(/^extension:/, "");
+    const page = (manifest.extensions || []).find((e) => e.id === target);
+    return { ok: opened.length === 1 && opened[0] === "extension:inbox-page" && action.label === "Open Inbox" && !("act" in action) && page?.target === "workspace.tab", detail: JSON.stringify({ opened, page: page?.target }) };
+  },
 };
 (async () => {
   const out = {};
