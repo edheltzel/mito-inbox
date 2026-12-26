@@ -2144,6 +2144,7 @@ const D44 = [
       pr: "https://e.test/?q=/tmp/a",
     },
   ],
+    // control: passes on parent (fixture changed to /hello/world)
   [
     "U12-35: mailto with a path in the query",
     "note:mailto:alice@example.com?body=/hello/world",
@@ -2210,6 +2211,7 @@ test("D-44: another token never sets noteOutside", async () => {
   assert.ok(item.raw.endsWith("note:docs/a.md report:…/y.md see …/z"), item.raw);
 });
 
+// control: passes on parent (fixture dropped the bracket sequence)
 test("D-47: relative paths, branch names and slash words stay byte for byte", async () => {
   const text =
     "public/robots.txt docs/plans/x.md feat/site-seo a/b 60/40 go/no-go. github.com/edheltzel/Ecko (src/pages/favorites.astro) report:.empryo/tmp/s8/ Alt+Shift+J/K";
@@ -2368,4 +2370,84 @@ test("D-47: ./ and ../ are relative", async () => {
 test("D-47: an absolute start after a relative prefix is still shortened", async () => {
   const { item } = await tokenRow("./a,/Users/x ../b=/srv/c/d");
   assert.ok(item.raw.endsWith("…/x …/d"), item.raw);
+});
+
+const bad = (w, snap) => {
+  for (const s of strings(snap)) {
+    assert.ok(!s.includes(w.home), s);
+    assert.ok(!s.includes("/Users/"), s);
+  }
+};
+
+for (const [label, build, last] of [
+  ["two home paths", (w) => "note:" + w.home + "/a|" + w.home + "/x", "x"],
+  ["encoded separator between home paths", (w) => "note:~/a%7C" + w.home + "/private", "private"],
+  ["home then /Users/", () => "note:~/a|/Users/guest/private", "private"],
+  ["file URL with a second path", (w) => "note:file://" + w.home + "/a|/Users/guest/private", "private"],
+  ["nested wrappers and double encoding", () => "note:(a:[+<@{~/a%257C%252FUsers%252Fx}>])", "x"],
+  ["encoded space before /Users/", () => "note:~/a%20%2FUsers%2Fx", "x"],
+  ["encoded plus before /Users/", () => "note:~/a%2B%2FUsers%2Fx", "x"],
+  ["encoded bang before /Users/", () => "note:~/a%21%2FUsers%2Fx", "x"],
+  ["encoded angle before /Users/", () => "note:~/a%3E%2FUsers%2Fx", "x"],
+]) {
+  test("U12-50: " + label + " end as the last segment and outside", async () => {
+    const { item, snap, w } = await rowFor(build);
+    assert.ok(item.note.includes("…/" + last), item.note);
+    assert.equal(item.noteOutside, true);
+    assert.ok(item.raw.includes("…/" + last), item.raw);
+    bad(w, snap);
+  });
+}
+
+for (const [label, prefix] of [["note:", "note:"], ["16 keys", "a:".repeat(16)]]) {
+  test("U12-51: mixed invalid escapes after " + label + " stay under 200 ms", async () => {
+    const { w, folder } = demoWorld();
+    const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
+    await feed.refresh();
+    const token = (prefix + "%FFx".repeat(16384)).slice(0, 65535) + "x";
+    let ms = Infinity;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " " + token]);
+      const start = performance.now();
+      const snap = unpack(pack(await feed.refresh()));
+      ms = Math.min(ms, performance.now() - start);
+      assert.equal(snap.items.length, 2);
+    }
+    assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
+  });
+}
+
+for (const value of ["~$100", "~_draft", "~%E2%82%AC"]) {
+  test("U12-52: " + value + " is not a home path", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, value);
+    assert.equal(item.noteOutside, false);
+    assert.ok(item.raw.endsWith("note:" + value), item.raw);
+  });
+}
+
+for (const value of ["file:~guest", "file:foo=~guest"]) {
+  test("U12-53: slashless " + value + " is handled like a named home", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, "file:…/~guest");
+    assert.equal(item.noteOutside, true);
+    assert.ok(item.raw.endsWith("note:file:…/~guest"), item.raw);
+  });
+}
+
+test("U12-54: 17 nested keys keep their prefix and a clean URL", async () => {
+  const keys = "key:".repeat(17);
+  const { item } = await rowFor(() => "note:" + keys + "https://e.test/a");
+  assert.equal(item.note, keys + "https://e.test/a");
+  assert.equal(item.noteOutside, false);
+  assert.ok(item.raw.endsWith("note:" + keys + "https://e.test/a"), item.raw);
+});
+
+test("U12-54: 17 nested keys keep their prefix before a shortened path", async () => {
+  const keys = "key:".repeat(17);
+  const { item } = await rowFor(() => "note:" + keys + "/Users/x");
+  assert.equal(item.note, keys + "…/x");
+  assert.equal(item.noteOutside, true);
+  assert.ok(item.raw.endsWith("note:" + keys + "…/x"), item.raw);
 });
