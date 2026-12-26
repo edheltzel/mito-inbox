@@ -52,16 +52,24 @@ function destination(path) {
     }
     try {
       lstatSync(next);
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT")
+        throw new Error("--dir cannot be used: " + next + " (" + error.code + ")");
       missing.unshift(next);
       current = next;
       continue;
     }
     try {
       current = realpathSync(next);
-    } catch {
-      throw new Error("--dir goes through a link that points nowhere: " + next);
+    } catch (error) {
+      throw new Error(
+        error.code === "ENOENT"
+          ? "--dir goes through a link that points nowhere: " + next
+          : "--dir cannot be used: " + next + " (" + error.code + ")",
+      );
     }
+    if (!statSync(current).isDirectory())
+      throw new Error("--dir goes through " + current + ", which is not a folder");
   }
   return { path: current, missing };
 }

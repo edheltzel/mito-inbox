@@ -1115,6 +1115,35 @@ for (const [label, existing] of [
   if (bad.length) console.log("     failed at steps " + bad.join(","));
 }
 {
+  const home = realpathSync(tmp("notdir"));
+  writeFileSync(join(home, "f"), "a file");
+  symlinkSync(join(home, "f"), join(home, "fl"));
+  mkdirSync(join(home, "d"));
+  for (const [label, dir] of [
+    ["file/../inbox", home + "/f/../inbox"],
+    ["filelink/../inbox", home + "/fl/../inbox"],
+    ["an existing file as the destination", home + "/f"],
+    ["a path below a file", home + "/f/inbox"],
+  ]) {
+    const before = tree(home);
+    let message = "";
+    try {
+      run(["--dir", dir, "--ed"], { edSource: edFrom });
+    } catch (error) {
+      message = error.message;
+    }
+    expect(
+      "--dir " + label + " is refused with a clear message and creates nothing",
+      /not a folder/.test(message) && tree(home) === before,
+    );
+  }
+  run(["--dir", home + "/d/../fine", "--ed"], { edSource: edFrom });
+  expect(
+    "a normal path with .. still works",
+    existsSync(join(home, "fine", "mito-home.mjs")),
+  );
+}
+{
   const lane = { ...hostEnv, EMPRYO_TMP: "/x/.empryo/tmp/tabs/t" };
   const area = join(realpathSync(tmp("lane-dotdot")), ".empryo", "tmp", "u");
   mkdirSync(area, { recursive: true });
