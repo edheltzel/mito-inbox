@@ -14,6 +14,8 @@ import {
   lstatSync,
   readdirSync,
 } from "node:fs";
+import fsmod from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1426,4 +1428,150 @@ test("U12-20: a different state folder gives different route ids, and a loose ke
   assert.notEqual(a, one);
   assert.equal(readFileSync(join(loose, "route.key"), "utf8").trim(), "a".repeat(64));
   assert.equal(folder.length > 0, true);
+});
+
+test("U12-20: leading repeated slashes are absolute and outside, URLs stay", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["placeholder"]);
+  w.project("Demo", [
+    "2026-12-01 Dbl +demo id:d note://Work/Folder/a.md",
+    "2026-12-01 Tri +demo id:t note:///Work/Folder/b.md",
+    "2026-12-01 In +demo id:i note:/" + folder + "/docs/c.md",
+    "2026-12-01 Url +demo id:u pr:https://e.test/1 note:docs/a.md",
+  ]);
+  const snap = await httpTodo(w);
+  const by = (id) => snap.items.find((i) => i.id === id);
+  for (const [id, name] of [
+    ["d", "a.md"],
+    ["t", "b.md"],
+  ]) {
+    assert.equal(by(id).note, "…/" + name, id);
+    assert.equal(by(id).noteOutside, true, id);
+    assert.ok(by(id).raw.endsWith("note:…/" + name), by(id).raw);
+    assert.ok(!by(id).raw.includes("Work"), by(id).raw);
+  }
+  assert.equal(by("i").note, "docs/c.md");
+  assert.equal(by("i").noteOutside, false);
+  assert.ok(by("u").raw.includes("pr:https://e.test/1"), by("u").raw);
+  assert.equal(by("u").noteOutside, false);
+});
+
+const withFs = async (patch, run) => {
+  const real = { ...fsmod };
+  const over = patch(real);
+  const saved = {};
+  for (const k of Object.keys(over)) saved[k] = real[k];
+  Object.assign(fsmod, over);
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    Object.assign(fsmod, saved);
+    syncBuiltinESMExports();
+  }
+};
+
+const keyWorld = () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  const idIn = async (stateDir) => (await read(w, { stateDir })).routes[0].id;
+  return { w, idIn };
+};
+
+test("U12-22: a short write that then fails leaves no key, no temp file, and falls back", async () => {
+  const { w, idIn } = keyWorld();
+  const dir = join(w.root, "short");
+  let calls = 0;
+  const id = await withFs(
+    (real) => ({
+      writeSync: (fd, buf, off, len) => {
+        if (++calls > 1) throw new Error("disk full");
+        return real.writeSync(fd, buf, off, 8);
+      },
+    }),
+    () => idIn(dir),
+  );
+  assert.ok(calls >= 2);
+  assert.deepEqual(readdirSync(dir), []);
+  assert.equal(await idIn(dir), id);
+  assert.match(id, /^[0-9a-f]{16}$/);
+});
+
+test("U12-22: short writes are looped until the whole key is written", async () => {
+  const { w, idIn } = keyWorld();
+  const dir = join(w.root, "loop");
+  await withFs(
+    (real) => ({
+      writeSync: (fd, buf, off, len) => real.writeSync(fd, buf, off, Math.min(8, len)),
+    }),
+    () => idIn(dir),
+  );
+  assert.deepEqual(readdirSync(dir), ["route.key"]);
+  assert.match(readFileSync(join(dir, "route.key"), "utf8"), /^[0-9a-f]{64}\n$/);
+});
+
+test("U12-22: a throwing fsync leaves no winner and no temp file", async () => {
+  const { w, idIn } = keyWorld();
+  const dir = join(w.root, "fsync");
+  await withFs(
+    () => ({
+      fsyncSync: () => {
+        throw new Error("io");
+      },
+    }),
+    () => idIn(dir),
+  );
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("U12-22: a malformed winner is ignored without crashing", async () => {
+  const { w, idIn } = keyWorld();
+  const dir = join(w.root, "bad");
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(join(dir, "route.key"), "abcd\n", { mode: 0o600 });
+  assert.match(await idIn(dir), /^[0-9a-f]{16}$/);
+  assert.equal(readFileSync(join(dir, "route.key"), "utf8"), "abcd\n");
+});
+
+test("U12-23: only a 0700 folder and a 0600 file owned by the user are reused", async () => {
+  const { w, idIn } = keyWorld();
+  const key = "c".repeat(64) + "\n";
+  const make = (name, dirMode, fileMode) => {
+    const dir = join(w.root, name);
+    mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(join(dir, "route.key"), key, { mode: 0o600 });
+    chmodSync(join(dir, "route.key"), fileMode);
+    chmodSync(dir, dirMode);
+    return dir;
+  };
+  const good = await idIn(make("good", 0o700, 0o600));
+  assert.equal(await idIn(make("good2", 0o700, 0o600)), good);
+  assert.notEqual(await idIn(make("dir0500", 0o500, 0o400)), good);
+  assert.notEqual(await idIn(make("file0400", 0o700, 0o400)), good);
+  assert.notEqual(await idIn(make("dir0500b", 0o500, 0o600)), good);
+  const owned = make("owner", 0o700, 0o600);
+  const other = await withFs(
+    (real) => ({
+      lstatSync: (p, ...rest) => {
+        const st = real.lstatSync(p, ...rest);
+        return String(p).startsWith(owned + "/")
+          ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, {
+              uid: st.uid + 1,
+            })
+          : st;
+      },
+    }),
+    () => idIn(owned),
+  );
+  assert.notEqual(other, good);
+  const linked = make("linkfile", 0o700, 0o600);
+  const real = join(w.root, "elsewhere.key");
+  writeFileSync(real, key, { mode: 0o600 });
+  fsmod.unlinkSync(join(linked, "route.key"));
+  symlinkSync(real, join(linked, "route.key"));
+  assert.notEqual(await idIn(linked), good);
+  const target = make("target", 0o700, 0o600);
+  const alias = join(w.root, "alias");
+  symlinkSync(target, alias);
+  assert.notEqual(await idIn(alias), good);
 });
