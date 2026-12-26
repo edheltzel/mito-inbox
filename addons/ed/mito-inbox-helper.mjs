@@ -514,24 +514,32 @@ function publishKey(dir, file) {
 }
 
 const plainDir = (dir) => {
-  const cut = dir.replace(/(?:[\\/]+\.)*[\\/]*$/, "");
-  return cut || (/^[\\/]/.test(dir) ? dir[0] : ".");
+  const cut = dir.replace(/(?:\/+\.)*\/*$/, "");
+  return cut || (dir.startsWith("/") ? "/" : ".");
 };
+
+function resolveState(given) {
+  const dir = plainDir(given);
+  if (dir.split("/").includes("..")) return null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (lstatSync(dir).isSymbolicLink()) return null;
+  return real(dir);
+}
 
 function stateKey(given) {
   if (!given) return loose;
   const dir = plainDir(given);
   if (keys.has(dir)) return keys.get(dir);
   let key = loose;
-  const file = join(dir, KEY_FILE);
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (privateDir(dir)) {
+    const here = resolveState(given);
+    if (here && privateDir(here)) {
+      const file = join(here, KEY_FILE);
       try {
         key = readKey(file) ?? loose;
       } catch (err) {
         if (err.code !== "ENOENT") throw err;
-        key = publishKey(dir, file) ?? readKey(file) ?? loose;
+        key = publishKey(here, file) ?? readKey(file) ?? loose;
       }
     }
   } catch {}
@@ -549,9 +557,12 @@ const routeIdFor = (stateDir) => (folder) =>
 const PRIVATE = new WeakMap();
 const PERSONAL = Symbol("personal");
 const PATH_TOKEN =
-  /(^|[\s:=(,"'])([Ff][Ii][Ll][Ee]:\/\/(?:localhost)?)?((?:~\/|\/+)[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
-const PATH_KEYS = new Set(["note", "report"]);
+  /(^|[:=(,"'])((?:~\/|\/+)[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
 const FOREIGN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+const ALLOWED = new Set(["http:", "https:", "mailto:", "tel:", "sms:", "ftp:", "ftps:"]);
+const HIERARCHICAL = new Set(["http:", "https:", "ftp:", "ftps:"]);
+const LEAD = /^[(\[<"']*/;
+const TRAIL = /[)\]>"',.;:!?]*$/;
 
 function homesOf(home) {
   const homes = [resolve(home)];
@@ -607,48 +618,138 @@ function showPath(path, folders, homes) {
   return { text: "…/" + basename(abs), outside: true };
 }
 
-const URL_TOKEN = /^(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*$/;
-
-function urlSpans(text) {
-  const spans = [];
-  for (const m of text.matchAll(/\S+/g)) {
-    const tag = /^[^\s:]+:(?=\S)/.exec(m[0]);
-    const starts =
-      tag && PATH_KEYS.has(tag[0].slice(0, -1).toLowerCase()) ? [tag[0].length] : [0];
-    if (tag && !starts.includes(tag[0].length)) starts.push(tag[0].length);
-    for (const s of starts)
-      if (URL_TOKEN.test(m[0].slice(s))) {
-        spans.push([m.index + s, m.index + m[0].length]);
-        break;
-      }
+function allowedUrl(text) {
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*:)/.exec(text);
+  if (!scheme || !ALLOWED.has(scheme[1].toLowerCase())) return false;
+  const rest = text.slice(scheme[1].length);
+  if (HIERARCHICAL.has(scheme[1].toLowerCase()) ? !/^\/\/[^/\\?#]/.test(rest) : /^[/\\]/.test(rest))
+    return false;
+  try {
+    new URL(text);
+    return true;
+  } catch {
+    return false;
   }
-  return spans;
 }
 
-function scrubText(text, folders, homes, found) {
-  const spans = urlSpans(text);
-  return text.replace(PATH_TOKEN, (whole, lead, fileLead, raw, offset) => {
-    const at = offset + lead.length;
-    let path = raw;
-    if (fileLead)
-      try {
-        path = decodeURIComponent(raw);
-      } catch {}
-    if (spans.some(([a, b]) => at >= a && at < b)) return whole;
-    if (/^\/+$/.test(path) && /\s/.test(lead) && path !== "/") return whole;
-    if (path === "/" && /\s/.test(lead)) return whole;
-    const shown = showPath(path, folders, homes);
-    if (found && shown.outside) found.outside = true;
-    return lead + (fileLead ? shown.text.replace(/\s/g, encodeURIComponent) : shown.text);
+const lastOf = (path) =>
+  path
+    .replace(/[?#].*$/s, "")
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .pop() ?? "";
+
+function mark(found, shown) {
+  if (found && shown.outside) found.outside = true;
+  return shown.text.replace(/\s/g, encodeURIComponent);
+}
+
+function fileValue(core, folders, homes, found) {
+  let path;
+  let host = "";
+  try {
+    const url = new URL(core);
+    host = url.hostname;
+    path = url.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {}
+  } catch {
+    path = core.replace(/^file:(?:\/\/)?/i, "").replace(/[?#].*$/s, "");
+    host = "?";
+  }
+  if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+  if (host) return mark(found, { text: "…/" + lastOf(path), outside: true });
+  return mark(found, showPath(path || "/", folders, homes));
+}
+
+function plainValue(core, folders, homes, found) {
+  return core.replace(PATH_TOKEN, (whole, lead, path) => {
+    if (lead === "" && /^\/+$/.test(path)) return whole;
+    return lead + mark(found, showPath(path, folders, homes));
   });
 }
 
-function wire(value, homes) {
-  if (typeof value === "string") return scrubText(value, [], homes);
-  if (Array.isArray(value)) return value.map((v) => wire(v, homes));
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wire(v, homes)]));
-  return value;
+function scrubCore(core, folders, homes, found) {
+  if (core.length > 1 && /^[+@]/.test(core))
+    return core[0] + scrubCore(core.slice(1), folders, homes, found);
+  if (allowedUrl(core)) return core;
+  if (/^file:/i.test(core)) return fileValue(core, folders, homes, found);
+  if (/^[A-Za-z]:[\\/]/.test(core)) return plainValue(core, folders, homes, found);
+  const tag = /^([^\s:/\\]+):(.+)$/s.exec(core);
+  if (tag) return tag[1] + ":" + scrubCore(tag[2], folders, homes, found);
+  return plainValue(core, folders, homes, found);
+}
+
+function mapTokens(text, change) {
+  return text
+    .split(/(\s+)/)
+    .map((token, i) => {
+      if (i % 2) return token;
+      const lead = LEAD.exec(token)[0];
+      const rest = token.slice(lead.length);
+      const trail = TRAIL.exec(rest)[0];
+      const core = rest.slice(0, rest.length - trail.length);
+      return core ? lead + change(core) + trail : token;
+    })
+    .join("");
+}
+
+const scrubText = (text, folders, homes, found) =>
+  mapTokens(text, (core) => scrubCore(core, folders, homes, found));
+
+const ABSOLUTE = /(?:^|[^A-Za-z0-9_.…~-])\/(?:Users|private|home|var|tmp|Volumes|etc|root|opt|usr)\//;
+const DRIVE = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]|\\\\/;
+
+function decodings(text) {
+  const out = [text];
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(out[out.length - 1]);
+      if (next === out[out.length - 1]) break;
+      out.push(next);
+    } catch {
+      break;
+    }
+  }
+  return out;
+}
+
+const leaking = (text, homes) =>
+  decodings(text).some(
+    (v) =>
+      homes.some((h) => h.length > 1 && v.includes(h)) || ABSOLUTE.test(v) || DRIVE.test(v),
+  );
+
+function guardText(text, homes, hit) {
+  return mapTokens(text, (core) => {
+    if (!leaking(core, homes)) return core;
+    if (allowedUrl(core) && !homes.some((h) => h.length > 1 && core.includes(h))) return core;
+    hit.hit = true;
+    const prefix = /^(?:[+@]|(?![A-Za-z]:[\\/])[^\s:/\\]+:)*/.exec(core)[0];
+    const value = decodings(core.slice(prefix.length)).pop();
+    return prefix + "…/" + lastOf(value);
+  });
+}
+
+function wire(snapshot, homes) {
+  const walk = (value, hit) => {
+    if (typeof value === "string") return guardText(scrubText(value, [], homes), homes, hit);
+    if (Array.isArray(value)) return value.map((v) => walk(v, hit));
+    if (value && typeof value === "object")
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, hit)]));
+    return value;
+  };
+  const { items, ...rest } = snapshot;
+  const out = walk(rest, { hit: false });
+  if (!Array.isArray(items)) return { ...out, ...(items === undefined ? {} : { items }) };
+  out.items = items.map((item) => {
+    const hit = { hit: false };
+    const shown = walk(item, hit);
+    if (hit.hit) shown.noteOutside = true;
+    return shown;
+  });
+  return Object.fromEntries(Object.keys(snapshot).map((k) => [k, out[k]]));
 }
 
 export async function readTodos(options = {}) {
@@ -772,26 +873,27 @@ async function readTodosPrivate({
       const privateNote = rawTags(row.raw, "note")[0] ?? null;
       const found = { outside: false };
       const note = privateNote && scrubText(privateNote, folders, homes, found);
+      const scrub = (value) => scrubText(value, folders, homes);
       const tagged = (key) => {
         const value = rawTags(row.raw, key)[0] ?? null;
-        return value && scrubText(value, folders, homes);
+        return value && scrub(value);
       };
       const item = {
         key: (route ? rid : "home") + "#" + row.n,
         route: where,
         n: row.n,
-        raw: scrubText(row.raw, folders, homes),
+        raw: scrub(row.raw),
         done: row.done,
         priority: row.priority,
         created: row.created,
         completed: row.completed,
-        projects: row.projects,
-        contexts: row.contexts,
+        projects: row.projects.map(scrub),
+        contexts: row.contexts.map(scrub),
         due: row.due,
         rec: row.rec,
         t: row.t,
-        id,
-        deps: rawTags(row.raw, "dep"),
+        id: id && scrub(id),
+        deps: rawTags(row.raw, "dep").map(scrub),
         note,
         noteOutside: found.outside,
         noteKey: route && note && id && keyFor ? keyFor(id) : null,
@@ -802,7 +904,7 @@ async function readTodosPrivate({
         order: order++,
       };
       items.push(item);
-      if (route) origin.set(item, { folder: route.folder, note: privateNote });
+      if (route) origin.set(item, { folder: route.folder, note: privateNote, id });
     }
   }
   const scopes = new Map();
@@ -814,8 +916,8 @@ async function readTodosPrivate({
   for (const item of items) delete item.order;
   const requests = items
     .filter((item) => item.noteKey && origin.has(item))
-    .map((item) => ({ ref: item.id, ...origin.get(item) }))
-    .map(({ ref, folder, note }) => ({ ref, folder, path: note }));
+    .map((item) => origin.get(item))
+    .map(({ id, folder, note }) => ({ ref: id, folder, path: note }));
   const snapshot = {
     at: Number(now),
     today,
