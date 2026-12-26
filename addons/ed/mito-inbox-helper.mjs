@@ -608,22 +608,15 @@ const lastSeg = (path) => {
 
 const outsideLast = (path) => ({ text: "…/" + lastSeg(path), outside: true });
 
-function showPath(path, ctx, anchored) {
+function showPath(path, ctx) {
   const { folders, homes } = ctx;
   if (FOREIGN.test(path) || path.length > MAX_PATH) return outsideLast(path);
-  const rooted = path.startsWith("/") || path.startsWith("~/");
-  if (!rooted) {
-    if (!anchored)
-      return ctx.keep ? null : { text: "…/" + lastSeg(path), outside: false };
-    if (!folders.length) {
-      return /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path) ? outsideLast(path) : null;
-    }
-  }
-  const abs = path.startsWith("~/")
-    ? resolve(homes[0], path.slice(2))
-    : rooted
-      ? resolve(path)
-      : resolve(folders[0], path.replace(/\\/g, "/"));
+  const abs =
+    path === "~"
+      ? resolve(homes[0])
+      : path.startsWith("~/")
+        ? resolve(homes[0], path.slice(2))
+        : resolve(path);
   const seen = spellings(abs);
   for (const folder of folders)
     for (const root of spellings(folder))
@@ -719,7 +712,18 @@ function fileValue(decoded, ctx, found) {
   }
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
   if (host) return mark(found, outsideLast(path));
-  return mark(found, showPath(path || "/", ctx, true));
+  return mark(found, showPath(path || "/", ctx));
+}
+
+const ABSOLUTE_AT = /(^|[=,(\[{:;"'`])(?:\/|~(?:\/|$)|\\|[A-Za-z]:[\\/])|^~$/;
+
+function absolutePart(decoded, ctx, found, value) {
+  const hit = ABSOLUTE_AT.exec(decoded);
+  if (!hit) return value;
+  const at = hit.index + (hit[1] ?? "").length;
+  let path = decoded.slice(at);
+  if (/^\\(?!\\)/.test(path)) path = path.replace(/\\/g, "/");
+  return decoded.slice(0, at) + mark(found, showPath(path, ctx));
 }
 
 function scrubToken(token, ctx, found, bare) {
@@ -763,11 +767,8 @@ function scrubToken(token, ctx, found, bare) {
         if (at >= end) break;
         continue;
       }
-      if (!/[\\/]/.test(decoded) || (bare && /^\/+$/.test(decoded))) done = value;
-      else {
-        const shown = showPath(decoded, ctx, !bare);
-        done = shown ? mark(found, shown) : value;
-      }
+      done =
+        bare && /^\/+$/.test(decoded) ? value : absolutePart(decoded, ctx, found, value);
     }
     out += done;
     break;
@@ -782,8 +783,8 @@ function mapTokens(text, change) {
     .join("");
 }
 
-const scrubText = (text, folders, homes, found, bare = true, keep = false) =>
-  mapTokens(text, (token) => scrubToken(token, { folders, homes, keep }, found, bare));
+const scrubText = (text, folders, homes, found, bare = true) =>
+  mapTokens(text, (token) => scrubToken(token, { folders, homes }, found, bare));
 
 const ABSOLUTE =
   /(?:^|[^A-Za-z0-9_.…~-])\/(?:Users|private|home|var|tmp|Volumes|etc|root|opt|usr)\//;
@@ -853,7 +854,7 @@ function guardText(text, homes, hit) {
 function wire(snapshot, homes) {
   const walk = (value, hit) => {
     if (typeof value === "string")
-      return guardText(scrubText(value, [], homes, undefined, true, true), homes, hit);
+      return guardText(scrubText(value, [], homes), homes, hit);
     if (Array.isArray(value)) return value.map((v) => walk(v, hit));
     if (value && typeof value === "object")
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, hit)]));
