@@ -15,15 +15,19 @@ const P = new URLSearchParams(location.search);
 const now = Date.now(), m = 60000, iso = (t) => new Date(t).toISOString();
 const wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const T = { foreground: "#eee", background: "#000", muted: "#999", mutedBackground: "#111", border: "#333", ring: "#08f", primary: "#eee", warning: "#fa0", destructive: "#f44" };
-let data, state, hot, rerender, vars;
+let data, state, hot, rerender, vars, surface = {};
 const RAW = ["turn-start", "turn-done", "task-update", "ask-user", "ask-resolved"];
 let subs = new Set();
 const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
 const emit = (type, e = {}) => [...subs].filter((s) => s.type === type).forEach((s) => s.cb({ type, ...e }));
 const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if ((key === "board" && data.boardError) || (key === "lanes" && data.lanesError)) throw new Error("down"); return data[key]; } };
-const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
+let hookCalls = 0, hookRuns = [];
+const counted = (f) => (...a) => (hookCalls++, f(...a));
+const appHooks = { useState: counted(hooks.useState), useEffect: counted(hooks.useEffect), useMemo: counted(hooks.useMemo), useRef: counted(hooks.useRef), useCallback: counted(hooks.useCallback) };
 options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 const Home = mod({ h, hooks: appHooks, icon, tokens: T });
+const diffedBefore = options.diffed;
+options.diffed = (v) => { if (v.type === Home) { hookRuns.push(hookCalls); hookCalls = 0; } if (diffedBefore) diffedBefore(v); };
 function App() {
   const [, tick] = hooks.useState(0);
   rerender = () => { emit("turn-done"); tick((n) => n + 1); };
@@ -34,7 +38,7 @@ function App() {
     if (over.length) { window.__rejected = [...(window.__rejected || []), ...over]; return false; }
     state = { ...state, ...set }; tick((n) => n + 1); return true;
   };
-  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot }, window: { visible: true, dark: true }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: data.sessions || [] } }, setState, open: () => {} });
+  return h(Home, { host: { engine, useContext: () => ({ workspace: "/r/App" }), hot: surface.noHot ? undefined : hot }, window: { visible: true, dark: true, ...surface.window }, on, events: RAW, intent: async (name, args) => { window.__intents = [...(window.__intents || []), { name, ...args }]; return true; }, cell: { state, vars, rows: { tabs: [], sessions: data.sessions || [] } }, setState, open: () => {} });
 }
 const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 function boot(d, s = {}, opts = {}) {
@@ -106,6 +110,7 @@ function syncRig({ latency = {}, fail = {}, visible = true, mounts = 1, closed =
     close: () => render(null, document.getElementById("app")),
   };
 }
+const SURFACES = { side: {}, page: { window: { place: "tab", extension: "inbox-page" }, noHot: true }, context: { window: { place: "context", visible: true } } };
 const S = {
   async F01() {
     boot({ lanes: [lane({ tabId: "L1", label: "Fix bug", checkout: "/r/App", phase: "running" }), lane({ tabId: "L2", label: "Fix bug", checkout: "/r/App", phase: "running" })], closed: [], cards: [{ id: "C1", title: "Fix bug", laneTabId: "L1", checkout: "/r/App", column: "doing", updatedAt: now - m, note: "" }] });
@@ -2337,6 +2342,27 @@ const S = {
     const line = document.querySelector(".handoffsView .planLine")?.textContent || "";
     return { ok: state.view === "handoffs" && /no handoff list/.test(line) && !/later update/.test(line), detail: JSON.stringify({ view: state.view, line }) };
   },
+  async H310(kind = "side") {
+    surface = SURFACES[kind];
+    hookRuns = []; hookCalls = 0;
+    boot({ lanes: [lane({ tabId: "H1", label: "Hook lane", checkout: "/r/App", phase: "running", todos: [{ text: "Do it", state: "pending" }] })] });
+    await wait(200);
+    const loaded = hookRuns.length;
+    await click(".switcher button", "To-dos");
+    await click(".switcher button", "Plans");
+    await click(".switcher button", "Inbox");
+    data.status = { tabId: "lead", enabled: false };
+    rerender(); await wait(200);
+    data.status = { tabId: "lead", enabled: true };
+    rerender(); await wait(200);
+    const distinct = [...new Set(hookRuns)];
+    const bad = document.getElementById("app").textContent.includes("did not load");
+    for (const v of ["To-dos", "Plans", "Handoffs", "Inbox"]) { await click(".switcher button", v); hookRuns.push(-0); hookRuns.pop(); }
+    surface = {};
+    return { ok: loaded > 1 && distinct.length === 1 && !bad, detail: JSON.stringify({ kind, renders: hookRuns.length, counts: distinct, hookRuns }) };
+  },
+  async H310P() { return S.H310("page"); },
+  async H310C() { return S.H310("context"); },
   async U18A() {
     const rule = { mitoTree: { project: { actions: [{ id: "open-inbox", label: "Open Inbox", at: "row", open: "extension:inbox-page" }] } } };
     const rs = manifest.reshape || {};
