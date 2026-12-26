@@ -5,7 +5,6 @@ const VIEWS = [
   ["handoffs", "Handoffs", "arrow-right-left"],
 ];
 const LATER = {
-  todos: "To-dos arrive in a later update of Mito Inbox.",
   plans: "Plans arrive in a later update of Mito Inbox.",
   handoffs: "Handoffs arrive in a later update of Mito Inbox.",
 };

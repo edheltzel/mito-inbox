@@ -49,6 +49,8 @@ import { useSync } from "./sync.mjs";
 import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { laterImpl, switcherImpl } from "./ui/shell.mjs";
+import { todosImpl } from "./ui/todos.mjs";
+import { todoGroups } from "./todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
 
 export default ({ h, hooks, icon, tokens }) =>
@@ -169,6 +171,18 @@ export default ({ h, hooks, icon, tokens }) =>
       if (selected?.receipt)
         panel.current?.querySelector(".reader>header button")?.focus();
     }, [selected?.receipt]);
+    const [todoMissing, setTodoMissing] = hooks.useState("");
+    const readerFocus = hooks.useRef(false);
+    hooks.useEffect(() => {
+      if ((cell.state.view || "inbox") !== "todos") setTodoMissing("");
+    }, [cell.state.view]);
+    hooks.useEffect(() => {
+      if (!readerFocus.current || (cell.state.view || "inbox") !== "inbox") return;
+      const reader = panel.current?.querySelector(".reader");
+      if (!reader) return;
+      readerFocus.current = false;
+      (reader.querySelector("header button") || reader).focus({ preventScroll: true });
+    });
     const context = host.useContext();
     const sync = useSync(hooks, {
       workspace: context?.workspace ?? "",
@@ -1865,6 +1879,17 @@ export default ({ h, hooks, icon, tokens }) =>
     }
     const reading = !!(selected || compose);
     const view = cell.state.view || "inbox";
+    const rowFor = (id) =>
+      allConvos.flatMap((t) => t.messages).find((m) => m.id === id && !m.receipt);
+    const missingStale =
+      !!todoMissing &&
+      (!!rowFor(todoMissing) ||
+        !todoGroups(lanes.data?.lanes).some((p) =>
+          p.lanes.some((l) => l.id === todoMissing),
+        ));
+    hooks.useEffect(() => {
+      if (missingStale) setTodoMissing("");
+    }, [missingStale]);
     return h(
       "div",
       { "data-mito-home": "", "data-view": view },
@@ -1874,6 +1899,27 @@ export default ({ h, hooks, icon, tokens }) =>
         h("style", null, threadStyle),
         switcherImpl(() => ({ h, icon, setState, view })),
         laterImpl(() => ({ h, view })),
+        view === "todos" &&
+          todosImpl(() => ({
+            button,
+            h,
+            icon,
+            error: lanes.error,
+            lanes: lanes.data?.lanes,
+            note:
+              todoMissing && !rowFor(todoMissing)
+                ? "This lane has no thread in the Inbox."
+                : "",
+            retry: () => refresh.current(),
+            open: (id) => {
+              const row = rowFor(id);
+              if (!row) return setTodoMissing(id);
+              setTodoMissing("");
+              readerFocus.current = true;
+              show(row);
+              setState({ set: { view: "inbox" } });
+            },
+          })),
         h(
           "div",
           { className: "inboxView", hidden: view !== "inbox" },

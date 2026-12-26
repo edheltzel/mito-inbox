@@ -20,7 +20,7 @@ const RAW = ["turn-start", "turn-done", "task-update", "ask-user", "ask-resolved
 let subs = new Set();
 const on = (type, cb) => { const s = { type, cb }; subs.add(s); return () => subs.delete(s); };
 const emit = (type, e = {}) => [...subs].filter((s) => s.type === type).forEach((s) => s.cb({ type, ...e }));
-const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if (key === "board" && data.boardError) throw new Error("down"); return data[key]; } };
+const engine = { read: async (q) => { const key = q.split(".")[1]; window.__reads = [...(window.__reads || []), key]; if ((key === "board" && data.boardError) || (key === "lanes" && data.lanesError)) throw new Error("down"); return data[key]; } };
 const appHooks = { useState: hooks.useState, useEffect: hooks.useEffect, useMemo: hooks.useMemo, useRef: hooks.useRef, useCallback: hooks.useCallback };
 options.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 const Home = mod({ h, hooks: appHooks, icon, tokens: T });
@@ -1987,7 +1987,7 @@ const S = {
     await click(".mail.thread", "Keep me");
     const box = document.querySelector(".reader textarea");
     box.value = "half a reply"; box.dispatchEvent(new Event("input", { bubbles: true })); await wait();
-    await click(".switcher button", "To-dos");
+    await click(".switcher button", "Plans");
     const away = document.querySelector(".inboxView")?.hidden === true && /later update/.test(document.querySelector(".later")?.textContent || "");
     await click(".switcher button", "Inbox");
     const kept = document.querySelector(".reader textarea")?.value;
@@ -2154,6 +2154,143 @@ const S = {
     const steady = y.log.slice(before).filter((r) => r.key === "lanes").length;
     y.close();
     return { ok: initial === "board,lanes,status" && join === 0 && steady >= 2 && steady <= 3, detail: JSON.stringify({ initial, join, steadyLanes: steady }) };
+  },
+  async T10() {
+    const t = (text, state) => ({ text, state });
+    boot({ lanes: [
+      lane({ tabId: "TA", label: "Checkout lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart", "done"), t("Wire tax", "doing"), t("Await legal", "blocked"), t("Write docs", "todo"), t("Odd one", "mystery")] }),
+      lane({ tabId: "TB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Index pages", "in_progress")] }),
+    ] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const projects = [...document.querySelectorAll(".todoProject")].map((p) => p.getAttribute("aria-label"));
+    const rowsOf = (name) => [...(([...document.querySelectorAll(".todoProject")].find((p) => p.getAttribute("aria-label") === name))?.querySelectorAll(".todoRow") || [])].map((r) => r.querySelector(".todoState").textContent + ":" + r.querySelector(".todoText").textContent);
+    const rows = rowsOf("Shop");
+    const docRows = rowsOf("Docs");
+    const want = ["Doing:Wire tax", "Blocked:Await legal", "To do:Write docs", "To do:Odd one", "Done:Ship cart"];
+    return { ok: projects.join() === "Docs,Shop" && rows.join("|") === want.join("|") && docRows.join() === "Doing:Index pages" && state.view === "todos", detail: JSON.stringify({ projects, rows, docRows }) };
+  },
+  async T11() {
+    boot({ lanes: [lane({ tabId: "TC", label: "Quiet", checkout: "/r/Shop", phase: "running" })] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const projects = document.querySelectorAll(".todoProject").length;
+    const says = document.querySelector(".later")?.textContent || "";
+    return { ok: projects === 0 && /No lane has tasks/.test(says), detail: JSON.stringify({ projects, says }) };
+  },
+  async T12() {
+    boot({ lanes: [lane({ tabId: "TD", label: "Wire it", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t12", question: "Ship it?" }, todos: [{ text: "Wire tax", state: "doing" }, { text: "Write docs", state: "todo" }] })] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const view = document.querySelector(".todosView");
+    const inputs = view.querySelectorAll("input, textarea, select, [contenteditable], [role=checkbox]").length;
+    const rowButtons = [...view.querySelectorAll(".todoRow")].map((r) => r.querySelector("button")?.tagName);
+    const todos = JSON.stringify(data.lanes.lanes[0].todos);
+    const before = { ...state };
+    view.querySelector(".todoRow button").click(); await wait();
+    const opened = state.view === "inbox" && !!document.querySelector(".reader") && document.querySelector(".reader").textContent.includes("Ship it?");
+    const touched = Object.keys(state).filter((k) => JSON.stringify(state[k]) !== JSON.stringify(before[k]) && !["view", "seen", "opened", "unread"].includes(k));
+    return { ok: inputs === 0 && rowButtons.join() === "BUTTON,BUTTON" && opened && touched.length === 0 && JSON.stringify(data.lanes.lanes[0].todos) === todos, detail: JSON.stringify({ inputs, rowButtons, opened, touched, view: state.view }) };
+  },
+  async T13() {
+    boot({ lanes: [
+      lane({ tabId: "TE", label: "Asking lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t13", question: "Pick one?" } }),
+      lane({ tabId: "TF", label: "Archived lane", checkout: "/r/Shop", phase: "running", archived: true, todos: [{ text: "Bare task", state: "todo" }] }),
+    ] });
+    await wait();
+    await click(".mail.thread", "Asking lane");
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Bare task");
+    const stayed = state.view === "todos";
+    const note = document.querySelector(".todosView .todoNote")?.textContent || "";
+    return { ok: stayed && /no thread/i.test(note), detail: JSON.stringify({ view: state.view, note, reader: document.querySelector(".reader")?.textContent.slice(0, 40) }) };
+  },
+  async T14() {
+    boot({ lanes: [lane({ tabId: "TG", label: "Plan lane", checkout: "/r/Shop", phase: "running", todos: [{ text: "Keep me", state: "todo" }] })] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const lanesReads = () => (window.__reads || []).filter((k) => k === "lanes").length;
+    const until = async (test, ms) => { const t0 = Date.now(); while (!test() && Date.now() - t0 < ms) await wait(5); return test(); };
+    const text = () => document.querySelector(".todosView")?.textContent || "";
+    data.lanesError = true; rerender();
+    const warned = await until(() => /unavailable/.test(text()), 1500);
+    const kept = /Keep me/.test(text());
+    const seen = lanesReads();
+    await until(() => lanesReads() > seen, 1500);
+    data.lanesError = false;
+    const before = lanesReads();
+    const retry = [...document.querySelectorAll(".todosView button")].find((b) => b.textContent.trim() === "Retry");
+    retry?.click();
+    const read = await until(() => lanesReads() > before, 100);
+    const cleared = await until(() => !/unavailable/.test(text()), 150);
+    return { ok: warned && kept && !!retry && read && cleared, detail: JSON.stringify({ warned, kept, retry: !!retry, read, cleared }) };
+  },
+  async T16() {
+    boot({ lanes: [
+      lane({ tabId: "TI", label: "Asking lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t16", question: "Pick one?" } }),
+      lane({ tabId: "TJ", label: "Archived lane", checkout: "/r/Shop", phase: "running", archived: true, todos: [{ text: "Bare task", state: "todo" }] }),
+    ] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Bare task");
+    const shown = /no thread/i.test(document.querySelector(".todosView .todoNote")?.textContent || "");
+    await click(".switcher button", "Inbox");
+    await click(".switcher button", "To-dos");
+    const gone = !document.querySelector(".todosView .todoNote");
+    return { ok: shown && gone, detail: JSON.stringify({ shown, gone }) };
+  },
+  async T17() {
+    boot({ lanes: [
+      lane({ tabId: "TK", label: "Asking lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t17", question: "Pick one?" } }),
+      lane({ tabId: "TL", label: "Later lane", checkout: "/r/Shop", phase: "running", archived: true, todos: [{ text: "Later task", state: "todo" }] }),
+    ] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Later task");
+    const shown = /no thread/i.test(document.querySelector(".todosView .todoNote")?.textContent || "");
+    data.lanes.lanes[1].archived = false; rerender(); await wait(700);
+    const gone = !document.querySelector(".todosView .todoNote");
+    await click(".todoRow button", "Later task");
+    const opened = state.view === "inbox" && !!document.querySelector(".reader") && document.querySelector(".reader").textContent.includes("Later lane");
+    return { ok: shown && gone && opened, detail: JSON.stringify({ shown, gone, opened, view: state.view }) };
+  },
+  async T18() {
+    const mk = () => [
+      lane({ tabId: "TM", label: "Asking lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t18", question: "Pick one?" } }),
+      lane({ tabId: "TN", label: "Gone lane", checkout: "/r/Shop", phase: "running", archived: true, todos: [{ text: "Gone task", state: "todo" }] }),
+    ];
+    const note = () => document.querySelector(".todosView .todoNote");
+    const empty = () => /No lane has tasks/.test(document.querySelector(".todosView")?.textContent || "");
+    boot({ lanes: mk() });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Gone task");
+    const shown = !!note();
+    data.lanes.lanes[1].archived = false; rerender(); await wait(700);
+    const hid = !note();
+    data.lanes.lanes = [data.lanes.lanes[0]]; rerender(); await wait(700);
+    const quiet = !note() && empty();
+    boot({ lanes: mk() });
+    await wait();
+    await click(".switcher button", "To-dos");
+    await click(".todoRow button", "Gone task");
+    const again = !!note();
+    data.lanes.lanes = [data.lanes.lanes[0]]; rerender(); await wait(700);
+    const dropped = !note();
+    data.lanes.lanes = mk(); rerender(); await wait(700);
+    const stayed = !note();
+    return { ok: shown && hid && quiet && again && dropped && stayed, detail: JSON.stringify({ shown, hid, quiet, again, dropped, stayed }) };
+  },
+  async T15() {
+    boot({ lanes: [lane({ tabId: "TH", label: "Focus lane", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t15", question: "Focus?" }, todos: [{ text: "First", state: "todo" }] })] });
+    await wait();
+    const inReader = () => !!document.querySelector(".reader")?.contains(document.activeElement);
+    const open = async () => { await click(".switcher button", "To-dos"); const b = document.querySelector(".todoRow button"); b.focus(); b.click(); await wait(200); };
+    await open();
+    const first = inReader();
+    await open();
+    const again = inReader();
+    return { ok: first && again, detail: JSON.stringify({ first, again, active: document.activeElement?.tagName + "." + document.activeElement?.className }) };
   },
   async V18() {
     const sessions = Array.from({ length: 30 }, (_, i) => ({ text: "Ibis session " + i + " about stuff", fields: { id: "i" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
