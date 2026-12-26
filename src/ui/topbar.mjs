@@ -22,6 +22,7 @@ export function chipsImpl(ctx) {
   return h(
     "div",
     {
+      key: "quick",
       className: "quick",
       ref: quickRef,
       role: "toolbar",

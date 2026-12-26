@@ -574,6 +574,7 @@ function chipsImpl(ctx) {
   return h(
     "div",
     {
+      key: "quick",
       className: "quick",
       ref: quickRef,
       role: "toolbar",
@@ -3829,20 +3830,32 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     const set = migrate.current;
     if (set && Object.keys(set).length) setState({ set });
   });
-  const quickRef = hooks.useRef(null);
+  const [quickEl, quickRef] = hooks.useState(null);
   const [more, setMore] = hooks.useState(false);
+  const measure = hooks.useRef(null);
   hooks.useEffect(() => {
-    const el = quickRef.current;
-    if (!el) return setMore(false);
-    const check = () => setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    const el = quickEl;
+    if (!el) {
+      measure.current = null;
+      return setMore(false);
+    }
+    const check = () => {
+      const next = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+      setMore((prev) => prev === next ? prev : next);
+    };
+    measure.current = check;
     check();
     el.addEventListener("scroll", check);
     const watch = new el.ownerDocument.defaultView.ResizeObserver(check);
     watch.observe(el);
     return () => {
+      measure.current = null;
       el.removeEventListener("scroll", check);
       watch.disconnect();
     };
+  }, [quickEl]);
+  hooks.useEffect(() => {
+    if (measure.current) measure.current();
   });
   hooks.useEffect(() => {
     if (!note) return;
@@ -4758,11 +4771,11 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       nav("Settings", "sliders-horizontal", 2)
     )
   ];
-  const rail = h("nav", { "aria-label": "Folders" }, railBody(false), footer());
+  const rail = h("nav", { "aria-label": "Folders" }, ...railBody(false), footer());
   const navSheet = h(
     "nav",
     { className: "navSheet", "aria-label": "Inbox menu" },
-    railBody(true)
+    ...railBody(true)
   );
   const here = [
     folder === 0 ? activeFilters ? "Inbox · filtered" : "Inbox" : title
