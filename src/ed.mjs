@@ -1,4 +1,14 @@
+import {
+  docsViewImpl,
+  snapshotFrom,
+  useDocsSelections,
+} from "../addons/ed/docs-view.mjs";
+
 const ADDONS = ["todo", "docs", "muse"];
+
+export const docsView = docsViewImpl;
+export const docsSnapshot = snapshotFrom;
+export const docsSelections = useDocsSelections;
 
 const INSTALLED = "@@MITO_ED_ADDONS@@";
 const MITO_MODE = "@@MITO_ED_MITO_MODE@@";

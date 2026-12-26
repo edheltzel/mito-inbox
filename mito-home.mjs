@@ -38,6 +38,9 @@ function displayTitle(value) {
 // src/ed-off.mjs
 var addonsFrom = () => null;
 var addonsSection = () => null;
+var docsView = null;
+var docsSnapshot = () => ({});
+var docsSelections = () => null;
 
 // src/config.mjs
 var DEFAULT_AGENT = "Mito";
@@ -3105,7 +3108,8 @@ var LINES = {
   handoffs: "Empryo has no handoff list."
 };
 function plansImpl(ctx) {
-  const { h, view } = ctx();
+  const { h, view, docs } = ctx();
+  if (docs && docsView && LINES[view]) return docsView(() => ({ ...docs, h, view }));
   return LINES[view] ? h(
     "div",
     { className: view + "View" },
@@ -3802,6 +3806,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
     return () => clearInterval(timer);
   }, [win.visible]);
   const elapsed = Math.max(0, Math.floor((now - lastUpdate.current) / 1e3));
+  const docsSel = docsSelections(hooks);
   const [lastOpened, remember] = hooks.useState(null);
   const [note, tell] = hooks.useState(null);
   const [picked, setPicked] = hooks.useState([]);
@@ -5257,7 +5262,24 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       theme,
       h("style", null, inbox_default),
       switcherImpl(() => ({ h, icon, setState, view })),
-      plansImpl(() => ({ h, view })),
+      plansImpl(() => ({
+        h,
+        view,
+        docs: cfg.addons?.includes("docs") && (view === "plans" || view === "handoffs") ? {
+          button,
+          copy: (text2) => {
+            try {
+              navigator.clipboard.writeText(text2);
+            } catch {
+            }
+          },
+          hooks,
+          icon,
+          select: (value) => docsSel.set(view, value),
+          selection: docsSel.get(view),
+          snapshot: docsSnapshot(cell.rows?.docs)
+        } : null
+      })),
       view === "todos" && todosImpl(() => ({
         button,
         checkSet,

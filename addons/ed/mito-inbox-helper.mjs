@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import {
   accessSync,
   closeSync,
@@ -268,7 +268,7 @@ function checkFile(root, candidate, beforeStat) {
   }
   if (!st.isFile() || extname(path) !== ".md") return { status: 403 };
   if (st.nlink > 1) return { status: 403 };
-  if (st.size > MAX_BYTES) return { status: 413 };
+  if (st.size > MAX_BYTES) return { status: 413, st };
   return { path, st };
 }
 
@@ -343,6 +343,70 @@ function entriesOf(dir) {
   return { names: names.sort(), capped };
 }
 
+const RESPONSE_LIMIT = 760000;
+const WRAP = 1.43;
+const MAX_CHUNKS = 400;
+const CHUNK = 3072;
+const VALUE = 192;
+const TOO_LARGE = "snapshot too large";
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(text) {
+  let c = 0xffffffff;
+  for (let i = 0; i < text.length; i++)
+    c = CRC_TABLE[(c ^ text.charCodeAt(i)) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+const checksum = (encoded) =>
+  crc32(encoded).toString(16).padStart(8, "0") +
+  (encoded.length & 0xffff).toString(16).padStart(4, "0");
+
+const responseBytes = (rows) => Buffer.byteLength(JSON.stringify(rows));
+
+function chunkRows(snapshot, at) {
+  const encoded = Buffer.from(JSON.stringify(snapshot)).toString("base64");
+  const parts = encoded.match(new RegExp(".{1," + CHUNK + "}", "g"));
+  const sid = checksum(encoded);
+  const count = (snapshot.routes || []).length;
+  return parts.map((part, i) => ({
+    id: sid + "-" + i,
+    text: [at, i, parts.length, count, encoded.length, sid].join(":"),
+    ...Object.fromEntries(
+      part
+        .match(new RegExp(".{1," + VALUE + "}", "g"))
+        .map((value, j) => ["p" + j, value]),
+    ),
+  }));
+}
+
+export function packDocs(snapshot, { limit = RESPONSE_LIMIT } = {}) {
+  const at = snapshot.at ?? Date.now();
+  const rows = chunkRows(snapshot, at);
+  if (rows.length <= MAX_CHUNKS && responseBytes(rows) <= limit) return rows;
+  return chunkRows({ error: TOO_LARGE, at }, at);
+}
+
+const label = (value) => {
+  const text = String(value ?? "");
+  if (!/[\\/\\\\]/.test(text) && !text.startsWith("~")) return text;
+  const last =
+    text
+      .split(/[\\/\\\\]+/)
+      .filter(Boolean)
+      .pop() || "";
+  return last === "~" ? "route" : last || "route";
+};
+
 export function createDocs({
   home,
   tuxedo,
@@ -351,6 +415,7 @@ export function createDocs({
   beforeStat,
   maxIds = MAX_IDS,
   noteTtl = NOTE_TTL,
+  limit = RESPONSE_LIMIT,
 }) {
   const byId = new Map();
   const byKey = new Map();
@@ -401,7 +466,7 @@ export function createDocs({
 
   const probe = (root, rel) => {
     const checked = checkFile(root, join(root, rel), beforeStat);
-    return checked.path
+    return checked.path || checked.status === 413
       ? { rel, name: basename(rel), size: checked.st.size, mtimeMs: checked.st.mtimeMs }
       : null;
   };
@@ -435,8 +500,8 @@ export function createDocs({
 
   const describe = (route) => {
     const out = {
-      tag: route.tag,
-      name: route.name,
+      tag: label(route.tag),
+      name: label(route.name),
       route: routeId(route.folder),
       plans: [],
       handoff: null,
@@ -520,6 +585,16 @@ export function createDocs({
     return omitted;
   };
 
+  const readEntry = (entry) => {
+    const found = resolveRoot(entry.folder);
+    if (!found.root) return { status: 403 };
+    const checked = checkFile(found.root, join(found.root, entry.rel), beforeStat);
+    if (!checked.path) return { status: checked.status };
+    const opened = openChecked(found.root, checked, { beforeOpen });
+    if (opened.status) return { status: opened.status };
+    return { status: 200, name: basename(entry.rel), text: opened.text };
+  };
+
   let flight = null;
   const scan = async () => {
     const read = await routes();
@@ -542,15 +617,163 @@ export function createDocs({
     }
     const out = {
       routes: described,
-      skipped: read.skipped.map(({ name, reason }) => ({ name, reason })),
+      skipped: read.skipped.map(({ name, reason }) => ({ name: label(name), reason })),
     };
     if (omitted || described.some((r) => r.truncated))
       Object.assign(out, { truncated: true, omitted });
     return out;
   };
 
+  const secret = randomBytes(32);
+  const keyFor = (ref) =>
+    typeof ref === "string" && ref.length > 0 && !ref.includes("\0")
+      ? createHmac("sha256", secret).update(ref).digest("hex").slice(0, 16)
+      : null;
+
+  const noteIn = (read, folder, notePath) => {
+    const outside = { outside: true, path: notePath };
+    if (typeof notePath !== "string" || !notePath) return outside;
+    if (read.error || !read.routes.some((r) => r.folder === folder)) return outside;
+    const found = resolveRoot(folder);
+    if (!found.root) return outside;
+    const { root } = found;
+    const raws = new Set([notePath]);
+    try {
+      raws.add(decodeURIComponent(notePath));
+    } catch {}
+    for (const raw of raws) {
+      const expanded =
+        raw === "~" || raw.startsWith("~/") ? join(home, raw.slice(1)) : raw;
+      const lexical = resolve(folder, expanded);
+      let rel = null;
+      try {
+        const target = real(lexical);
+        if (inside(root, target)) rel = relative(root, target);
+      } catch {}
+      if (!rel) continue;
+      const entry = item(folder, root, rel.split(sep).join("/"), true);
+      if (entry?.id) return { id: entry.id, name: entry.name };
+    }
+    return outside;
+  };
+
+  const withText = (found, base) => {
+    const entry = byId.get(found.id);
+    const out = {
+      ...base,
+      where: "docs/plans/" + (entry ? entry.rel : found.name),
+      text: null,
+    };
+    return { out, entry };
+  };
+
+  let snapFlight = null;
+  const build = async (notes) => {
+    const listed = await (notes.length
+      ? scan()
+      : (flight ?? (flight = scan().finally(() => (flight = null)))));
+    if (listed.error) return { at: Date.now(), error: listed.error };
+    const at = Date.now();
+    const jobs = new Map();
+    const place = (found) => {
+      const entry = byId.get(found.id);
+      const out = {
+        ...found,
+        where: "docs/plans/" + (entry ? entry.rel : found.name),
+        text: null,
+      };
+      jobs.set(out, entry);
+      return out;
+    };
+    const routesOut = listed.routes.map((r) => {
+      const plans = r.plans.map((p) => {
+        const plan = place(p);
+        plan.twin = p.twin ? place(p.twin) : null;
+        return plan;
+      });
+      return { ...r, plans, handoff: r.handoff ? place(r.handoff) : null };
+    });
+    const known = new Set();
+    for (const out of jobs.keys()) known.add(out.id);
+    if (notes.length) {
+      const read = await routes();
+      const byRoute = new Map(listed.routes.map((r, i) => [r.route, routesOut[i]]));
+      const asked = notes
+        .map((note) => ({ ...note, key: keyFor(note.ref) }))
+        .filter((note) => note.key !== null);
+      const counts = new Map();
+      for (const note of asked) counts.set(note.key, (counts.get(note.key) || 0) + 1);
+      const said = new Set();
+      asked.forEach((note) => {
+        const key = note.key;
+        const target = byRoute.get(routeIds.get(note.folder));
+        if (!target) return;
+        if (counts.get(key) > 1) {
+          if (said.has(key)) return;
+          said.add(key);
+          target.notes ??= [];
+          return target.notes.push({ key, ambiguous: true });
+        }
+        const got = noteIn(read, note.folder, note.path);
+        target.notes ??= [];
+        if (!got.id) return target.notes.push({ key, outside: true });
+        if (known.has(got.id)) return target.notes.push({ key, id: got.id });
+        known.add(got.id);
+        const out = place({ id: got.id, name: got.name });
+        target.notes.push({ key, ...out });
+        jobs.set(target.notes[target.notes.length - 1], jobs.get(out));
+        jobs.delete(out);
+      });
+    }
+    const order = [
+      ...routesOut.flatMap((r) => (r.handoff ? [r.handoff] : [])),
+      ...routesOut.flatMap((r) => r.plans),
+      ...routesOut.flatMap((r) => r.plans.flatMap((p) => (p.twin ? [p.twin] : []))),
+      ...routesOut.flatMap((r) => r.notes || []).filter((n) => jobs.has(n)),
+    ];
+    const candidates = [];
+    for (const out of order) {
+      const got = readEntry(jobs.get(out));
+      if (got.status === 413) out.tooLarge = "file";
+      else if (got.status !== 200) out.unreadable = got.status;
+      else {
+        out.tooLarge = "budget";
+        candidates.push({ out, text: got.text });
+      }
+    }
+    const snapshot = {
+      at,
+      routes: routesOut,
+      skipped: listed.skipped.map(({ name, reason }) => ({ name: label(name), reason })),
+    };
+    if (listed.truncated)
+      Object.assign(snapshot, { truncated: true, omitted: listed.omitted });
+    const guide = Math.floor(limit / WRAP);
+    let size = Buffer.byteLength(JSON.stringify(snapshot));
+    if (size > guide) return { at, error: TOO_LARGE };
+    for (const c of candidates) {
+      const cost = Buffer.byteLength(JSON.stringify(c.text)) - 4 - 20;
+      if (size + cost > guide) continue;
+      size += cost;
+      c.out.text = c.text;
+      delete c.out.tooLarge;
+    }
+    const over = () => {
+      const rows = chunkRows(snapshot, at);
+      return rows.length > MAX_CHUNKS || responseBytes(rows) > limit;
+    };
+    for (let i = candidates.length - 1; i >= 0 && over(); i--) {
+      const c = candidates[i];
+      if (c.out.text == null) continue;
+      c.out.text = null;
+      c.out.tooLarge = "budget";
+    }
+    return over() ? { at, error: TOO_LARGE } : snapshot;
+  };
+
   return {
     size: () => byKey.size,
+    keyFor,
 
     list() {
       flight ??= scan().finally(() => {
@@ -565,41 +788,21 @@ export function createDocs({
       const read = await routes();
       if (read.error) return { status: 503, message: read.error };
       if (!read.routes.some((r) => r.folder === entry.folder)) return { status: 404 };
-      const found = resolveRoot(entry.folder);
-      if (!found.root) return { status: 403 };
-      const checked = checkFile(found.root, join(found.root, entry.rel), beforeStat);
-      if (!checked.path) return { status: checked.status };
-      const opened = openChecked(found.root, checked, { beforeOpen });
-      if (opened.status) return { status: opened.status };
-      return { status: 200, name: basename(entry.rel), text: opened.text };
+      return readEntry(entry);
     },
 
     async note(folder, notePath) {
-      const outside = { outside: true, path: notePath };
-      if (typeof notePath !== "string" || !notePath) return outside;
-      const read = await routes();
-      if (read.error || !read.routes.some((r) => r.folder === folder)) return outside;
-      const found = resolveRoot(folder);
-      if (!found.root) return outside;
-      const { root } = found;
-      const raws = new Set([notePath]);
-      try {
-        raws.add(decodeURIComponent(notePath));
-      } catch {}
-      for (const raw of raws) {
-        const expanded =
-          raw === "~" || raw.startsWith("~/") ? join(home, raw.slice(1)) : raw;
-        const lexical = resolve(folder, expanded);
-        let rel = null;
-        try {
-          const target = real(lexical);
-          if (inside(root, target)) rel = relative(root, target);
-        } catch {}
-        if (!rel) continue;
-        const entry = item(folder, root, rel.split(sep).join("/"), true);
-        if (entry?.id) return { id: entry.id, name: entry.name };
-      }
-      return outside;
+      if (typeof notePath !== "string" || !notePath)
+        return { outside: true, path: notePath };
+      return noteIn(await routes(), folder, notePath);
+    },
+
+    snapshot({ notes = [] } = {}) {
+      if (notes.length) return build(notes);
+      snapFlight ??= build([]).finally(() => {
+        snapFlight = null;
+      });
+      return snapFlight;
     },
   };
 }
@@ -647,7 +850,7 @@ if (isMain) {
       if (!hostOk(req, port)) return send(403);
       if (crossSite(req)) return send(403);
       const { pathname } = new URL(req.url, "http://127.0.0.1");
-      if (docs && pathname === "/docs") return send(200, await docs.list());
+      if (docs && pathname === "/docs") return send(200, packDocs(await docs.snapshot()));
       const doc = docs && /^\/docs\/([A-Za-z0-9_-]{12,})$/.exec(pathname);
       if (doc) {
         const got = await docs.read(doc[1]);

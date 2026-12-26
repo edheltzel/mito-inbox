@@ -26,7 +26,9 @@ import {
   readRoutes,
   createDocs,
   injectSandbox,
+  packDocs,
 } from "../../addons/ed/mito-inbox-helper.mjs";
+import { unpackChunks, jumpFor } from "../../addons/ed/docs-view.mjs";
 
 const worlds = [];
 const children = new Set();
@@ -505,7 +507,7 @@ test("P38: the helper serves the text as data, unchanged, only as JSON", async (
   assert.equal((await d.read(r.plans[0].id)).text, evil);
 });
 
-test("P39: an oversized file is not listed, refused, and a file that grows after listing is refused", async () => {
+test("P39: an oversized file is listed but never read, and a file that grows after listing is refused", async () => {
   const w = world();
   const repo = w.repo("mito", {
     "docs/plans/ok.human.md": "x".repeat(512 * 1024),
@@ -516,12 +518,14 @@ test("P39: an oversized file is not listed, refused, and a file that grows after
   const r = await firstRoute(d);
   assert.deepEqual(
     r.plans.map((p) => p.name),
-    ["ok.human.md"],
+    ["big.human.md", "ok.human.md"],
   );
-  assert.equal((await d.read(r.plans[0].id)).status, 200);
-  assert.equal((await d.note(repo, "docs/plans/big.human.md")).outside, true);
+  const [big, ok] = r.plans;
+  assert.equal((await d.read(big.id)).status, 413);
+  assert.equal((await d.read(ok.id)).status, 200);
+  assert.equal((await d.note(repo, "docs/plans/big.human.md")).id, big.id);
   appendFileSync(join(repo, "docs", "plans", "ok.human.md"), "y");
-  assert.equal((await d.read(r.plans[0].id)).status, 413);
+  assert.equal((await d.read(ok.id)).status, 413);
 });
 
 test("every request is rechecked: the plans folder turned into a link out, or a closed route, refuses an old id", async () => {
@@ -924,7 +928,7 @@ test("server: docs only when started with docs; GET only, exact Host, no Origin"
     const list = await get(port, "/docs");
     assert.equal(list.status, 200);
     assert.match(list.type, /application\/json/);
-    const data = JSON.parse(list.body);
+    const data = unpackChunks(JSON.parse(list.body));
     const id = data.routes[0].plans[0].id;
     const one = await get(port, "/docs/" + id);
     assert.equal(one.status, 200);
@@ -1525,7 +1529,7 @@ test("U12-11: a missing or non-file global list is never created and tuxedo is n
     const { port, child } = await boot(w, ["docs"]);
     try {
       const got = await get(port, "/docs");
-      assert.equal(JSON.parse(got.body).error, "no global list");
+      assert.equal(unpackChunks(JSON.parse(got.body)).error, "no global list");
     } finally {
       child.kill();
     }
@@ -1585,3 +1589,511 @@ test(
     }
   },
 );
+
+const feed = async (port) => {
+  const got = await get(port, "/docs");
+  assert.equal(got.status, 200);
+  return unpackChunks(JSON.parse(got.body));
+};
+const files = (snap) =>
+  snap.routes.flatMap((r) => [
+    ...(r.handoff ? [r.handoff] : []),
+    ...r.plans.flatMap((p) => [p, ...(p.twin ? [p.twin] : [])]),
+  ]);
+
+test("D34: the snapshot carries the text of every listed file", async () => {
+  const w = world();
+  const repo = w.repo("mito", planFiles);
+  w.route(repo);
+  const snap = await w.docs().snapshot();
+  const r = snap.routes[0];
+  assert.equal(r.plans[0].text, "# A human\n");
+  assert.equal(r.plans[0].twin.text, "# A full\n");
+  assert.equal(r.handoff.text, "new\n");
+  assert.equal(r.handoff.where, "docs/plans/handoffs/2026-12-26-new.md");
+  assert.equal(r.plans[0].where, "docs/plans/a.human.md");
+  assert.ok(!JSON.stringify(snap).includes(w.root), "absolute path leaked");
+  assert.equal(w.calls().length, 1, "one tuxedo call for the whole snapshot");
+});
+
+test("D34: a file over 512 KB stays listed with text null and tooLarge file", async () => {
+  const w = world();
+  const repo = w.repo("mito", planFiles);
+  w.route(repo);
+  const d = w.docs();
+  const first = await d.list();
+  writeFileSync(join(repo, "docs/plans/a.human.md"), "x".repeat(600 * 1024));
+  const snap = await d.snapshot();
+  const plan = snap.routes[0].plans[0];
+  assert.equal(plan.text, null);
+  assert.equal(plan.tooLarge, "file");
+  assert.equal(plan.name, first.routes[0].plans[0].name);
+  assert.equal(plan.where, "docs/plans/a.human.md");
+});
+
+test("D34: files over the budget are listed with text null and tooLarge budget, handoffs first", async () => {
+  const w = world();
+  const repo = w.repo("mito", {
+    "docs/plans/a.human.md": "a".repeat(2000),
+    "docs/plans/a.md": "t".repeat(2000),
+    "docs/plans/handoffs/h.md": "h".repeat(2000),
+  });
+  w.route(repo);
+  const snap = await w.docs({ limit: 9000 }).snapshot();
+  const r = snap.routes[0];
+  assert.equal(r.handoff.text, "h".repeat(2000));
+  assert.equal(r.plans[0].text, "a".repeat(2000));
+  assert.equal(r.plans[0].twin.text, null);
+  assert.equal(r.plans[0].twin.tooLarge, "budget");
+  assert.ok(respBytes(packDocs(snap, { limit: 9000 })) <= 9000);
+});
+
+test("D34: the snapshot never exceeds the limit with 30 routes and large plans", async () => {
+  const w = world();
+  for (let i = 0; i < 30; i++) {
+    const f = {
+      ["docs/plans/p" + i + ".human.md"]: "# " + i + "\n" + "word ".repeat(40000),
+      ["docs/plans/p" + i + ".md"]: "# full " + i + "\n" + "line\n".repeat(60000),
+      ["docs/plans/handoffs/h" + i + ".md"]: "handoff " + i + "\n" + "y".repeat(100000),
+    };
+    w.route(w.repo("r" + i, f), { name: "R" + i, tag: "r" + i });
+  }
+  const snap = await w.docs().snapshot();
+  const size = respBytes(packDocs(snap));
+  assert.ok(size <= 760000, "size " + size);
+  const all = files(snap);
+  assert.ok(all.length >= 90);
+  assert.ok(
+    all.some((f) => f.text),
+    "some text fits",
+  );
+  assert.ok(
+    all.some((f) => f.text === null && f.tooLarge),
+    "some do not",
+  );
+  for (const r of snap.routes) assert.ok(r.handoff, "every handoff stays listed");
+  const rows = packDocs(snap);
+  assert.ok(rows.length <= 400, "rows " + rows.length);
+  assert.deepEqual(unpackChunks(rows), JSON.parse(JSON.stringify(snap)));
+});
+
+test("D34: pack and unpack round trip, fields or flat rows, and reject damage", () => {
+  const snap = {
+    at: 5,
+    routes: [{ tag: "é", name: "日本語 ✓", plans: [], handoff: null }],
+  };
+  const rows = packDocs(snap);
+  assert.deepEqual(unpackChunks(rows), snap);
+  const viaFields = rows.map(({ id, text, ...p }) => ({ id, text, fields: p }));
+  assert.deepEqual(unpackChunks(viaFields), snap);
+  const big = packDocs({ at: 1, routes: [{ name: "n".repeat(20000) }] });
+  assert.ok(big.length > 3);
+  assert.throws(() => unpackChunks(big.slice(1)));
+  assert.throws(() => unpackChunks([...big, big[0]]));
+  assert.throws(() => unpackChunks([{ id: "x", text: "nonsense" }]));
+  assert.throws(() => unpackChunks([]));
+  const lied = big.map((c, i) => (i ? c : { ...c, p0: c.p0.slice(1) }));
+  assert.throws(() => unpackChunks(lied));
+});
+
+test("D34: a snapshot too large even without text becomes an error, not a bigger pulse", () => {
+  const rows = packDocs({ at: 1, routes: [{ name: "n".repeat(3_000_000) }] });
+  assert.ok(rows.length <= 400);
+  const out = unpackChunks(rows);
+  assert.equal(out.error, "snapshot too large");
+});
+
+test("D34: file access rules hold against the snapshot", async () => {
+  const w = world();
+  const repo = w.repo("mito", planFiles);
+  const secret = join(w.root, "secret.md");
+  writeFileSync(secret, "TOP SECRET\n");
+  symlinkSync(secret, join(repo, "docs/plans/leak.human.md"));
+  rmSync(join(repo, "docs/plans/a.md"));
+  symlinkSync(secret, join(repo, "docs/plans/a.md"));
+  w.route(repo);
+  const snap = await w.docs().snapshot();
+  assert.ok(!JSON.stringify(snap).includes("TOP SECRET"));
+  const names = snap.routes[0].plans.map((p) => p.name);
+  assert.ok(!names.includes("leak.human.md"));
+  assert.equal(snap.routes[0].plans[0].twin, null);
+
+  const out = world();
+  const outside = join(out.root, "elsewhere");
+  mkdirSync(join(outside, "plans"), { recursive: true });
+  writeFileSync(join(outside, "plans", "x.human.md"), "OUTSIDE\n");
+  const r2 = out.repo("proj", {});
+  mkdirSync(join(r2, "docs"));
+  symlinkSync(join(outside, "plans"), join(r2, "docs", "plans"));
+  out.route(r2);
+  const s2 = await out.docs().snapshot();
+  assert.ok(!JSON.stringify(s2).includes("OUTSIDE"));
+  assert.equal(s2.routes[0].message, "Plans folder is outside the project");
+  assert.deepEqual(s2.routes[0].plans, []);
+
+  const inside = world();
+  const r3 = inside.repo("proj", { "docs/real/p.human.md": "INSIDE\n" });
+  symlinkSync(join(r3, "docs", "real"), join(r3, "docs", "plans"));
+  inside.route(r3);
+  const s3 = await inside.docs().snapshot();
+  assert.equal(s3.routes[0].plans[0].text, "INSIDE\n");
+});
+
+test("D34: a note inside the roots maps to a snapshot file, one outside shows its path", async () => {
+  const w = world();
+  const repo = w.repo("mito", { ...planFiles, "docs/plans/extra.md": "extra\n" });
+  w.route(repo);
+  const d = w.docs();
+  const snap = await d.snapshot({
+    notes: [
+      { ref: "a", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "b", folder: repo, path: "docs/plans/a.human.md" },
+      { ref: "c", folder: repo, path: "~/.ssh/x.md" },
+      { ref: "d", folder: repo, path: "../../etc/passwd" },
+      { ref: "e", folder: repo, path: "docs/plans/extra.md" },
+    ],
+  });
+  const notes = snap.routes[0].notes;
+  assert.equal(notes.length, 5);
+  assert.equal(notes[0].key, d.keyFor("a"));
+  assert.equal(notes[0].text, "extra\n");
+  assert.equal(notes[0].where, "docs/plans/extra.md");
+  assert.deepEqual(notes[1], { key: d.keyFor("b"), id: snap.routes[0].plans[0].id });
+  assert.deepEqual(notes[2], { key: d.keyFor("c"), outside: true });
+  assert.deepEqual(notes[3], { key: d.keyFor("d"), outside: true });
+  assert.deepEqual(notes[4], { key: d.keyFor("e"), id: notes[0].id });
+});
+
+test("D34: GET /docs serves the packed snapshot the view unpacks", async () => {
+  const w = world();
+  w.route(w.repo("mito", planFiles));
+  const { port, child } = await boot(w, ["docs"]);
+  try {
+    const snap = await feed(port);
+    assert.equal(snap.routes[0].plans[0].text, "# A human\n");
+    const raw = JSON.parse((await get(port, "/docs")).body);
+    assert.ok(Array.isArray(raw) && raw.length >= 1);
+    for (const row of raw) {
+      assert.ok(Buffer.byteLength(JSON.stringify(row)) < 4000);
+      assert.match(row.text, /^\d+:\d+:\d+:\d+:\d+:[0-9a-f]{12}$/);
+    }
+  } finally {
+    child.kill();
+  }
+});
+
+const respBytes = (rows) => Buffer.byteLength(JSON.stringify(rows));
+const walkStrings = (value, out = [], key = "") => {
+  if (typeof value === "string") {
+    if (key !== "text") out.push(value);
+  } else if (Array.isArray(value)) value.forEach((v) => walkStrings(v, out, key));
+  else if (value && typeof value === "object")
+    for (const [k, v] of Object.entries(value)) walkStrings(v, out, k);
+  return out;
+};
+
+test("R8-01: the packed response, not the JSON, is held under the limit", async () => {
+  const w = world();
+  for (let i = 0; i < 4; i++)
+    w.route(
+      w.repo("r" + i, {
+        ["docs/plans/p" + i + ".human.md"]: "word ".repeat(4000),
+        ["docs/plans/p" + i + ".md"]: "line\n".repeat(4000),
+        ["docs/plans/handoffs/h" + i + ".md"]: "y".repeat(20000),
+      }),
+      { name: "R" + i, tag: "r" + i },
+    );
+  const limit = 100000;
+  const snap = await w.docs({ limit }).snapshot();
+  const rows = packDocs(snap, { limit });
+  assert.ok(respBytes(rows) <= limit, "response " + respBytes(rows));
+  assert.ok(
+    files(unpackChunks(rows)).some((f) => f.text),
+    "text still fits",
+  );
+  assert.ok(respBytes(rows) > limit * 0.6, "the budget is not wasted");
+});
+
+test("R8-01: the default response limit is 760000 bytes and the server honours it", async () => {
+  const w = world();
+  for (let i = 0; i < 30; i++)
+    w.route(
+      w.repo("r" + i, {
+        ["docs/plans/p" + i + ".human.md"]: "word ".repeat(40000),
+        ["docs/plans/p" + i + ".md"]: "line\n".repeat(60000),
+        ["docs/plans/handoffs/h" + i + ".md"]: "y".repeat(100000),
+      }),
+      { name: "R" + i, tag: "r" + i },
+    );
+  const { port, child } = await boot(w, ["docs"]);
+  try {
+    const got = await get(port, "/docs");
+    const bytes = Buffer.byteLength(got.body);
+    assert.ok(bytes <= 760000, "response " + bytes);
+    assert.ok(bytes > 600000, "response " + bytes);
+    assert.ok(files(unpackChunks(JSON.parse(got.body))).some((f) => f.text));
+  } finally {
+    child.kill();
+  }
+});
+
+test("R8-02: nothing absolute leaves /docs: labels, notes, skipped, errors", async () => {
+  const w = world();
+  const repo = w.repo("mito", {
+    ...planFiles,
+    "docs/plans/extra.md": "see /Users/ed/x and ~/y\n",
+  });
+  w.route(repo, { name: repo, tag: repo });
+  w.rows.push(
+    row("2026-11-01 Gone +gone @route todo:" + w.root + "/nowhere/todo.txt", 0),
+  );
+  w.rows.push(row("2026-11-01 " + w.root + "/loose @route", 0));
+  w.sync();
+  const d = w.docs();
+  const snap = await d.snapshot({
+    notes: [
+      { ref: "t1", folder: repo, path: join(repo, "docs/plans/extra.md") },
+      { ref: "t2", folder: repo, path: "~/.ssh/x.md" },
+      { ref: "t3", folder: repo, path: join(w.root, "elsewhere.md") },
+    ],
+  });
+  const rows = packDocs(snap);
+  const back = unpackChunks(rows);
+  const strings = walkStrings(back);
+  assert.ok(strings.length > 10);
+  for (const s of strings) {
+    assert.ok(!s.includes(w.root), "root in " + s);
+    assert.ok(!/(^|[\s"'(=:,])\/[A-Za-z0-9._~-]+/.test(s), "absolute path in " + s);
+    assert.ok(!/(^|\s)~/.test(s), "tilde in " + s);
+    assert.ok(!/^[A-Za-z]:\\/.test(s), "drive path in " + s);
+  }
+  assert.equal(back.routes[0].name, "mito");
+  const notes = back.routes[0].notes;
+  assert.deepEqual(
+    notes.map((n) => n.key),
+    ["t1", "t2", "t3"].map((r) => d.keyFor(r)),
+  );
+  assert.equal(notes[0].where, "docs/plans/extra.md");
+  assert.equal(notes[0].text, "see /Users/ed/x and ~/y\n");
+  assert.deepEqual(notes[1], { key: d.keyFor("t2"), outside: true });
+  assert.deepEqual(notes[2], { key: d.keyFor("t3"), outside: true });
+  const err = world();
+  err.route(err.repo("m", planFiles));
+  rmSync(join(err.home, "todo.txt"));
+  const failed = packDocs(await err.docs().snapshot());
+  assert.ok(walkStrings(unpackChunks(failed)).every((s) => !s.includes("/")));
+});
+
+test("R8-04: damage that keeps the length is rejected", () => {
+  const snap = {
+    at: 1,
+    routes: [{ tag: "t", name: "abc".repeat(2000) + "🙂", plans: [], handoff: null }],
+  };
+  const rows = packDocs(snap);
+  assert.ok(rows.length > 2);
+  assert.deepEqual(unpackChunks(rows), snap);
+  const hit = rows.map((r, i) => (i === 1 ? { ...r, p0: "QUJD" + r.p0.slice(4) } : r));
+  assert.notEqual(hit[1].p0, rows[1].p0);
+  assert.equal(hit[1].p0.length, rows[1].p0.length);
+  assert.throws(() => unpackChunks(hit), /inconsistent/);
+  const swapped = rows.map((r, i) =>
+    i === 0 ? { ...r, p0: rows[0].p1, p1: rows[0].p0 } : r,
+  );
+  assert.throws(() => unpackChunks(swapped), /inconsistent/);
+});
+
+test("R8-06: the final packed response never exceeds the limit, notes included", async () => {
+  const w = world();
+  const repo = w.repo("mito", {
+    "docs/plans/a.human.md": "a".repeat(524289),
+    "docs/plans/a.md": "t".repeat(3000),
+    "docs/plans/handoffs/h.md": "h".repeat(3000),
+  });
+  w.route(repo);
+  for (const pad of [0, 50, 500, 3000, 20000]) {
+    const limit = 12000;
+    const notes = [
+      { ref: "n1", folder: repo, path: "docs/plans/a.human.md" },
+      { ref: "n2", folder: repo, path: "docs/plans/a.human.md" },
+      { ref: "n3", folder: repo, path: "~/" + "x".repeat(pad) + ".md" },
+    ];
+    const snap = await w.docs({ limit }).snapshot({ notes });
+    const rows = packDocs(snap, { limit });
+    assert.ok(respBytes(rows) <= limit, "pad " + pad + " response " + respBytes(rows));
+    const back = unpackChunks(rows);
+    assert.ok(back.error || respBytes(packDocs(back, { limit })) <= limit);
+  }
+  const dd = w.docs({ limit: 12000 });
+  const small = await dd.snapshot({
+    notes: [{ ref: "n1", folder: repo, path: "docs/plans/a.md" }],
+  });
+  const n = small.routes[0].notes[0];
+  assert.equal(n.key, dd.keyFor("n1"));
+  assert.equal(n.id, small.routes[0].plans[0].twin.id);
+  assert.equal(n.text, undefined, "a note on a listed file carries no copy of it");
+});
+
+test("R8-02: a note key is an opaque per-process HMAC of the caller reference, never the reference", async () => {
+  const w = world();
+  const repo = w.repo("mito", { ...planFiles, "docs/plans/extra.md": "extra\n" });
+  w.route(repo);
+  const other = join(w.root, "other.md");
+  const d = w.docs();
+  const snap = await d.snapshot({
+    notes: [
+      { ref: other, folder: repo, path: other },
+      { ref: "../../etc/passwd", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "~/x", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "with space", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "x".repeat(65), folder: repo, path: "docs/plans/extra.md" },
+      { folder: repo, path: "docs/plans/extra.md" },
+      { ref: "ok_1-A", folder: repo, path: "docs/plans/extra.md" },
+    ],
+  });
+  const back = unpackChunks(packDocs(snap));
+  const text = JSON.stringify(back);
+  assert.ok(!text.includes(w.root), "root in keys");
+  assert.ok(
+    !text.includes("passwd") && !text.includes("~/x") && !text.includes("with space"),
+  );
+  const refs = [other, "../../etc/passwd", "~/x", "with space", "x".repeat(65), "ok_1-A"];
+  const keys = back.routes[0].notes.map((n) => n.key);
+  assert.deepEqual(
+    keys,
+    refs.map((r) => d.keyFor(r)),
+  );
+  for (const k of keys) assert.match(k, /^[0-9a-f]{16}$/);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.notEqual(
+    w.docs().keyFor("ok_1-A"),
+    d.keyFor("ok_1-A"),
+    "the secret is per process",
+  );
+  assert.equal(d.keyFor("ok_1-A"), d.keyFor("ok_1-A"), "stable inside one process");
+  for (const s of walkStrings(back))
+    assert.ok(!/(^|[\s"'(=:,])\/[A-Za-z0-9._~-]+/.test(s), s);
+});
+
+test("R9-01: a note key is unique in the snapshot, a repeat is ambiguous, nothing is invented", async () => {
+  const w = world();
+  const repo = w.repo("mito", {
+    ...planFiles,
+    "docs/plans/extra.md": "extra\n",
+    "docs/plans/two.md": "two\n",
+  });
+  w.route(repo);
+  const d = w.docs();
+  const snap = await d.snapshot({
+    notes: [
+      { ref: "t1", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "t1", folder: repo, path: "docs/plans/two.md" },
+      { ref: "t2", folder: repo, path: "docs/plans/two.md" },
+      { folder: repo, path: "docs/plans/extra.md" },
+      { folder: repo, path: "~/.ssh/x.md" },
+    ],
+  });
+  const notes = snap.routes[0].notes;
+  assert.deepEqual(
+    notes.map((n) => n.key).sort(),
+    [d.keyFor("t1"), d.keyFor("t2")].sort(),
+  );
+  assert.deepEqual(
+    notes.find((n) => n.key === d.keyFor("t1")),
+    { key: d.keyFor("t1"), ambiguous: true },
+  );
+  assert.equal(notes.find((n) => n.key === d.keyFor("t2")).text, "two\n");
+  assert.ok(!JSON.stringify(snap).includes("extra"), "the ambiguous note read nothing");
+});
+
+test("R9-01: two notes with different refs open their own different files", async () => {
+  const w = world();
+  const repo = w.repo("mito", {
+    ...planFiles,
+    "docs/plans/extra.md": "extra\n",
+    "docs/plans/two.md": "two\n",
+  });
+  w.route(repo);
+  const d = w.docs();
+  const snap = await d.snapshot({
+    notes: [
+      { ref: "task-1", folder: repo, path: "docs/plans/extra.md" },
+      { ref: "task-2", folder: repo, path: "docs/plans/two.md" },
+      { ref: "task-3", folder: repo, path: "docs/plans/a.human.md" },
+      { ref: "task-4", folder: repo, path: "~/.ssh/x.md" },
+    ],
+  });
+  const view = { data: unpackChunks(packDocs(snap)) };
+  assert.equal(jumpFor(view, d.keyFor("task-1"), "x").text, "extra\n");
+  assert.equal(jumpFor(view, d.keyFor("task-2"), "x").text, "two\n");
+  assert.equal(jumpFor(view, d.keyFor("task-3"), "x").text, "# A human\n");
+  assert.deepEqual(jumpFor(view, d.keyFor("task-4"), "~/.ssh/x.md"), {
+    outside: true,
+    path: "~/.ssh/x.md",
+  });
+  assert.equal(jumpFor(view, d.keyFor("task-9"), "x"), null);
+});
+
+test("R10-01: only a non-empty string reference gets a key; null is not the string null", async () => {
+  const w = world();
+  const repo = w.repo("mito", { ...planFiles, "docs/plans/extra.md": "extra\n" });
+  w.route(repo);
+  const d = w.docs();
+  assert.match(d.keyFor("null"), /^[0-9a-f]{16}$/);
+  assert.match(d.keyFor("undefined"), /^[0-9a-f]{16}$/);
+  assert.match(d.keyFor("0"), /^[0-9a-f]{16}$/);
+  for (const bad of [
+    null,
+    undefined,
+    "",
+    0,
+    5,
+    true,
+    false,
+    {},
+    [],
+    ["x"],
+    () => "x",
+    Symbol("x"),
+    10n,
+    "a\0b",
+  ])
+    assert.equal(d.keyFor(bad), null, String(typeof bad));
+  const snap = await d.snapshot({
+    notes: [
+      { ref: null, folder: repo, path: "docs/plans/extra.md" },
+      { ref: undefined, folder: repo, path: "docs/plans/extra.md" },
+      { ref: "", folder: repo, path: "docs/plans/extra.md" },
+      { ref: 5, folder: repo, path: "docs/plans/extra.md" },
+      { ref: {}, folder: repo, path: "docs/plans/extra.md" },
+      { ref: ["null"], folder: repo, path: "docs/plans/extra.md" },
+      { folder: repo, path: "docs/plans/extra.md" },
+      { ref: "null", folder: repo, path: "docs/plans/two.md" },
+    ],
+  });
+  const notes = snap.routes[0].notes;
+  assert.deepEqual(notes, [{ key: d.keyFor("null"), outside: true }]);
+  assert.ok(!JSON.stringify(snap).includes("extra"), "no invalid reference read a file");
+  const view = { data: unpackChunks(packDocs(snap)) };
+  assert.equal(jumpFor(view, d.keyFor(null), "x"), null);
+  assert.equal(jumpFor(view, null, "x"), null);
+});
+
+test("R11-01: a long reference still gets its own key, only the empty and NUL are refused", async () => {
+  const w = world();
+  const repo = w.repo("mito", { ...planFiles, "docs/plans/extra.md": "extra\n" });
+  w.route(repo);
+  const d = w.docs();
+  const refs = ["x".repeat(513), "x".repeat(4000), "x".repeat(4001), "y".repeat(513)];
+  const keys = refs.map((r) => d.keyFor(r));
+  for (const k of keys) assert.match(k, /^[0-9a-f]{16}$/);
+  assert.equal(new Set(keys).size, refs.length);
+  assert.equal(d.keyFor("a\0b"), null);
+  assert.equal(d.keyFor(""), null);
+  const snap = await d.snapshot({
+    notes: refs.map((ref) => ({ ref, folder: repo, path: "docs/plans/extra.md" })),
+  });
+  const notes = snap.routes[0].notes;
+  assert.equal(notes.length, refs.length, "no long reference is dropped");
+  assert.deepEqual(notes.map((n) => n.key).sort(), [...keys].sort());
+  assert.ok(!JSON.stringify(notes).includes("xxxx"), "the reference is never reflected");
+});

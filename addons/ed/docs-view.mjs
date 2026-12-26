@@ -143,6 +143,176 @@ const WORDS = {
 };
 const failure = (error) => WORDS[error] || "The plan files could not be listed.";
 
+const fileOf = (f) => ({
+  id: f.id,
+  name: f.name,
+  where: f.where || f.name,
+  text: typeof f.text === "string" ? f.text : null,
+  ...(f.tooLarge ? { tooLarge: f.tooLarge } : {}),
+  ...(f.unreadable ? { unreadable: f.unreadable } : {}),
+});
+
+const TOO_BIG = "Too large to show here";
+
+export function bodyOf(file) {
+  if (file && typeof file.text === "string") return { state: "text", text: file.text };
+  if (file && file.tooLarge)
+    return { state: "tooLarge", message: TOO_BIG, where: file.where || file.name };
+  if (file && file.unreadable)
+    return { state: "missing", message: readMessage({ status: file.unreadable }) };
+  return { state: "missing", message: readMessage({ status: 500 }) };
+}
+
+export function tooLargeNote(h, { where, copy }) {
+  return h(
+    "div",
+    { className: "docOutside", role: "status" },
+    h("p", { className: "docLabel" }, TOO_BIG),
+    h("p", { className: "docPath" }, where),
+    h("button", { type: "button", onClick: () => copy(where) }, "Copy"),
+  );
+}
+
+export function listModel(snapshot, view) {
+  const model = describeDocs(snapshot);
+  if (model.state !== "ready" && model.state !== "empty")
+    return { state: model.state, message: model.message, rows: [] };
+  const plans = view !== "handoffs";
+  const rows = model.routes
+    .map((r) => ({
+      route: r.route,
+      tag: r.tag,
+      name: r.name,
+      message: r.message,
+      items: plans
+        ? r.plans.map((p) => ({ ...p, title: p.name.replace(/\.human\.md$/, "") }))
+        : r.handoff
+          ? [{ ...r.handoff, title: r.handoff.name.replace(/\.md$/, "") }]
+          : [],
+    }))
+    .filter((r) => r.items.length || r.message);
+  return rows.length
+    ? { state: "ready", message: "", rows }
+    : { state: "empty", message: plans ? "No plans yet." : "No handoffs yet.", rows: [] };
+}
+
+const listed = (snapshot) => {
+  const data = snapshot && snapshot.data;
+  return (data && data.routes) || [];
+};
+
+function findFile(snapshot, id) {
+  for (const r of listed(snapshot)) {
+    for (const p of r.plans || []) {
+      if (p.id === id) return { ...fileOf(p), twin: p.twin ? fileOf(p.twin) : null };
+      if (p.twin && p.twin.id === id) return { ...fileOf(p.twin), twin: null };
+    }
+    if (r.handoff && r.handoff.id === id) return { ...fileOf(r.handoff), twin: null };
+    for (const n of r.notes || [])
+      if (n.id === id && n.name !== undefined) return { ...fileOf(n), twin: null };
+  }
+  return null;
+}
+
+export function jumpFor(snapshot, key, path) {
+  if (typeof key !== "string" || !key) return null;
+  const hits = listed(snapshot).flatMap((r) =>
+    (r.notes || []).filter((n) => n.key === key),
+  );
+  if (hits.length !== 1 || hits[0].ambiguous) return null;
+  const [n] = hits;
+  if (n.outside) return { outside: true, path };
+  return findFile(snapshot, n.id);
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(text) {
+  let c = 0xffffffff;
+  for (let i = 0; i < text.length; i++)
+    c = CRC_TABLE[(c ^ text.charCodeAt(i)) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+const checksum = (encoded) =>
+  crc32(encoded).toString(16).padStart(8, "0") +
+  (encoded.length & 0xffff).toString(16).padStart(4, "0");
+
+export function unpackChunks(chunks) {
+  const field = (chunk, j) => (chunk.fields ? chunk.fields["p" + j] : chunk["p" + j]);
+  const heads = (Array.isArray(chunks) ? chunks : []).map((chunk) => {
+    const f = typeof chunk?.text === "string" ? chunk.text.split(":") : [];
+    const [at, i, total, items, length] = f.slice(0, 5).map(Number);
+    if (
+      f.length !== 6 ||
+      !/^[0-9a-f]{12}$/.test(f[5]) ||
+      ![at, i, total, items, length].every(Number.isInteger)
+    )
+      throw new Error("snapshot chunks inconsistent");
+    return {
+      chunk,
+      key: [at, total, items, length, f[5]].join(":"),
+      i,
+      total,
+      length,
+      sid: f[5],
+    };
+  });
+  const first = heads[0];
+  if (
+    !first ||
+    heads.length !== first.total ||
+    heads.some((x) => x.key !== first.key) ||
+    new Set(heads.map((x) => x.i)).size !== heads.length ||
+    heads.some((x) => x.i < 0 || x.i >= first.total)
+  )
+    throw new Error("snapshot chunks inconsistent");
+  let encoded = "";
+  for (const { chunk } of [...heads].sort((x, y) => x.i - y.i))
+    for (let j = 0; field(chunk, j) !== undefined; j++) encoded += field(chunk, j);
+  if (encoded.length !== first.length || checksum(encoded) !== first.sid)
+    throw new Error("snapshot chunks inconsistent");
+  const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+let cached = { rows: null, key: "", value: {} };
+
+const identity = (rows) =>
+  rows
+    .map((r) => {
+      const values = [];
+      const own = r.fields || r;
+      for (let j = 0; own["p" + j] !== undefined; j++) values.push(own["p" + j]);
+      return [r.id, r.text, ...values].join("|");
+    })
+    .join("\n");
+
+export function snapshotFrom(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return {};
+  const key = identity(rows);
+  if (cached.key === key) {
+    cached = { ...cached, rows };
+    return cached.value;
+  }
+  let value;
+  try {
+    value = { data: unpackChunks(rows) };
+  } catch (error) {
+    value = { error };
+  }
+  cached = { rows, key, value };
+  return value;
+}
+
 export function describeDocs(snapshot) {
   const { data, error } = snapshot || {};
   if (error && !data) return { state: "down", message: DOWN, routes: [] };
@@ -153,8 +323,12 @@ export function describeDocs(snapshot) {
     name: r.name,
     route: r.route,
     message: r.message || "",
-    plans: (r.plans || []).map((p) => ({ id: p.id, name: p.name, twin: p.twin || null })),
-    handoff: r.handoff ? { id: r.handoff.id, name: r.handoff.name } : null,
+    plans: (r.plans || []).map((p) => ({
+      ...fileOf(p),
+      twin: p.twin ? fileOf(p.twin) : null,
+    })),
+    handoff: r.handoff ? fileOf(r.handoff) : null,
+    notes: r.notes || [],
   }));
   const any = routes.some((r) => r.plans.length || r.handoff || r.message);
   return { state: any ? "ready" : "empty", message: "", routes };
@@ -218,112 +392,95 @@ export const DOCS_CSS = [
   ".docsView .docStatus{display:inline-block;margin:0 0 4px;padding:0 8px;border-radius:999px;font-size:12px;line-height:20px;font-weight:500;color:var(--question);background:color-mix(in srgb,var(--question) 14%,transparent)}",
 ].join("\n");
 
-function DocsPanel({ h, hooks, view, snapshot, read, copy, icon, button, jump }) {
-  const [open, setOpen] = hooks.useState(jump || null);
-  const [full, setFull] = hooks.useState(false);
-  const [body, setBody] = hooks.useState(null);
-  const target = open && open.id ? (full && open.twin ? open.twin.id : open.id) : null;
-  hooks.useEffect(() => {
-    if (!target) return setBody(null);
-    let stale = false;
-    setBody({ state: "loading" });
-    Promise.resolve()
-      .then(() => read(target))
-      .then(
-        (got) => {
-          if (stale) return;
-          setBody(
-            got && got.status === 200
-              ? { state: "ready", text: got.text, name: got.name }
-              : { state: "error", message: readMessage(got) },
-          );
-        },
-        () => !stale && setBody({ state: "error", message: DOWN }),
-      );
-    return () => {
-      stale = true;
-    };
-  }, [target]);
-  const shownView = view === "handoffs" ? "handoffs" : "plans";
-  const back = () => {
-    setOpen(null);
-    setFull(false);
+export function useDocsSelections(hooks) {
+  const [chosen, setChosen] = hooks.useState({});
+  return {
+    get: (view) => chosen[view] || null,
+    set: (view, value) => setChosen((prev) => ({ ...prev, [view]: value })),
   };
+}
+
+export function DocsPanel({
+  h,
+  hooks,
+  view,
+  snapshot,
+  copy,
+  icon,
+  button,
+  jump,
+  selection,
+  select,
+}) {
+  const shownView = view === "handoffs" ? "handoffs" : "plans";
+  const [local, setLocal] = hooks.useState(
+    jump
+      ? jump.outside
+        ? { view: shownView, outside: true, path: jump.path }
+        : { view: shownView, id: jump.id }
+      : null,
+  );
+  const controlled = typeof select === "function";
+  const picked = controlled ? selection : local;
+  const setPicked = (value) => (controlled ? select(value) : setLocal(value));
+  const back = () => setPicked(null);
   const backButton = button(
     { key: "back", onClick: back },
     icon("arrow-left"),
     "Back to " + shownView,
   );
+  const sel = picked && picked.view === shownView ? picked : null;
+  const item = sel && sel.id ? findFile(snapshot, sel.id) : null;
   let content;
-  if (open && open.outside) {
-    content = [backButton, outsideNote(h, { path: open.path, copy })];
-  } else if (open) {
+  if (sel && sel.outside) {
+    content = [backButton, outsideNote(h, { path: sel.path, copy })];
+  } else if (item) {
+    const full = !!sel.full && !!item.twin;
+    const shown = full ? item.twin : item;
+    const body = bodyOf(shown);
     content = [
       h(
         "div",
         { key: "bar", className: "docBar" },
         backButton,
-        open.twin &&
+        item.twin &&
           button(
-            { "aria-pressed": full, onClick: () => setFull(!full) },
+            { "aria-pressed": full, onClick: () => setPicked({ ...sel, full: !full }) },
             full ? "Human version" : "Full plan",
           ),
-        h("span", { className: "docName" }, (body && body.name) || open.name),
+        h("span", { className: "docName" }, shown.name),
       ),
-      body &&
-        body.state === "ready" &&
+      body.state === "text" &&
         statusOf(body.text) &&
         h("p", { key: "status", className: "docStatus" }, statusOf(body.text)),
-      body &&
-        body.state === "ready" &&
-        h("div", { key: "text" }, renderMarkdown(h, body.text)),
-      body &&
-        body.state === "loading" &&
-        h("p", { key: "wait", className: "later", role: "status" }, "Opening..."),
-      body &&
-        body.state === "error" &&
-        h("p", { key: "fail", role: "status" }, body.message),
+      body.state === "text" && h("div", { key: "text" }, renderMarkdown(h, body.text)),
+      body.state === "tooLarge" && tooLargeNote(h, { where: body.where, copy }),
+      body.state === "missing" && h("p", { key: "gone", role: "status" }, body.message),
     ];
   } else {
-    const model = describeDocs(snapshot);
-    const rows = model.routes.filter((r) =>
-      shownView === "plans" ? r.plans.length || r.message : r.handoff || r.message,
-    );
+    const model = listModel(snapshot, shownView);
     content =
-      model.state === "ready" && rows.length
-        ? rows.map((r) =>
+      model.state === "ready"
+        ? model.rows.map((r) =>
             h(
               "div",
               { key: r.route },
               h("p", { className: "docRoute" }, r.name || r.tag),
               r.message && h("p", { className: "docNote", role: "status" }, r.message),
-              shownView === "plans"
-                ? r.plans.map((p) =>
-                    button(
-                      { key: p.id, className: "docOpen", onClick: () => setOpen(p) },
-                      icon("map"),
-                      p.name.replace(/\.human\.md$/, ""),
-                    ),
-                  )
-                : r.handoff &&
-                    button(
-                      { className: "docOpen", onClick: () => setOpen(r.handoff) },
-                      icon("arrow-right-left"),
-                      r.handoff.name.replace(/\.md$/, ""),
-                    ),
+              r.items.map((p) =>
+                button(
+                  {
+                    key: p.id,
+                    className: "docOpen",
+                    onClick: () => setPicked({ view: shownView, id: p.id, full: false }),
+                  },
+                  icon(shownView === "plans" ? "map" : "arrow-right-left"),
+                  p.title,
+                ),
+              ),
             ),
           )
-        : h(
-            "p",
-            { className: "later", role: "status" },
-            model.state === "ready" || model.state === "empty"
-              ? shownView === "plans"
-                ? "No plans yet."
-                : "No handoffs yet."
-              : model.state === "loading"
-                ? "Loading..."
-                : model.message,
-          );
+        : h("p", { className: "later", role: "status" }, model.message);
   }
   return h(
     "div",
@@ -338,5 +495,5 @@ function DocsPanel({ h, hooks, view, snapshot, read, copy, icon, button, jump })
 
 export function docsViewImpl(ctx) {
   const props = ctx();
-  return props.h(DocsPanel, props);
+  return props.h(DocsPanel, { ...props, key: props.view });
 }
