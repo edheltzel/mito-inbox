@@ -3059,6 +3059,20 @@ function pastImpl(ctx) {
   );
 }
 
+// src/ui/plans.mjs
+var LINES = {
+  plans: "Empryo keeps plans in each chat's Plan panel. Open the chat to see its plan.",
+  handoffs: "Empryo has no handoff list."
+};
+function plansImpl(ctx) {
+  const { h, view } = ctx();
+  return LINES[view] ? h(
+    "div",
+    { className: view + "View" },
+    h("p", { className: "later planLine", role: "status" }, LINES[view])
+  ) : null;
+}
+
 // src/ui/shell.mjs
 var VIEWS = [
   ["inbox", "Inbox", "inbox"],
@@ -3066,10 +3080,6 @@ var VIEWS = [
   ["plans", "Plans", "map"],
   ["handoffs", "Handoffs", "arrow-right-left"]
 ];
-var LATER = {
-  plans: "Plans arrive in a later update of Mito Inbox.",
-  handoffs: "Handoffs arrive in a later update of Mito Inbox."
-};
 function switcherImpl(ctx) {
   const { h, icon, setState, view } = ctx();
   return h(
@@ -3091,10 +3101,6 @@ function switcherImpl(ctx) {
       )
     )
   );
-}
-function laterImpl(ctx) {
-  const { h, view } = ctx();
-  return LATER[view] ? h("p", { className: "later", role: "status" }, LATER[view]) : null;
 }
 
 // src/todos.mjs
@@ -4893,7 +4899,7 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
       theme,
       h("style", null, inbox_default),
       switcherImpl(() => ({ h, icon, setState, view })),
-      laterImpl(() => ({ h, view })),
+      plansImpl(() => ({ h, view })),
       view === "todos" && todosImpl(() => ({
         button,
         h,

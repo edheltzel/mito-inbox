@@ -1988,7 +1988,7 @@ const S = {
     const box = document.querySelector(".reader textarea");
     box.value = "half a reply"; box.dispatchEvent(new Event("input", { bubbles: true })); await wait();
     await click(".switcher button", "Plans");
-    const away = document.querySelector(".inboxView")?.hidden === true && /later update/.test(document.querySelector(".later")?.textContent || "");
+    const away = document.querySelector(".inboxView")?.hidden === true && /Plan panel/.test(document.querySelector(".plansView")?.textContent || "");
     await click(".switcher button", "Inbox");
     const kept = document.querySelector(".reader textarea")?.value;
     const query = document.querySelector('input[aria-label="Search messages"], .searchBox input')?.value;
@@ -2308,6 +2308,34 @@ const S = {
     const fresh = group()?.querySelectorAll(".pastRow").length;
     const again = !!group()?.querySelector(".pastMore");
     return { ok: before === 20 && label === "Show all 30" && after === 30 && fresh === 20 && again, detail: JSON.stringify({ before, label, after, fresh, again }) };
+  },
+  async P20() {
+    boot({});
+    await wait();
+    await click(".switcher button", "Plans");
+    const line = document.querySelector(".plansView .planLine")?.textContent || "";
+    return { ok: state.view === "plans" && /Plan panel/.test(line) && /chat/.test(line) && !/later update/.test(line), detail: JSON.stringify({ view: state.view, line }) };
+  },
+  async P21() {
+    boot({ lanes: [lane({ tabId: "P1", label: "Has a plan", checkout: "/r/App", phase: "running" }), lane({ tabId: "P2", label: "Other plan", checkout: "/r/Docs", phase: "running" })] });
+    await wait();
+    const before = { ...state };
+    const found = [];
+    for (const name of ["Plans", "Handoffs"]) {
+      await click(".switcher button", name);
+      const root = document.querySelector(name === "Plans" ? ".plansView" : ".handoffsView");
+      found.push(root ? root.querySelectorAll("button, a, input, textarea, select, [tabindex], [role=button]").length : -1);
+    }
+    const keys = Object.keys(state).filter((k) => /plan/i.test(k));
+    const touched = Object.keys(state).filter((k) => k !== "view" && JSON.stringify(state[k]) !== JSON.stringify(before[k]));
+    return { ok: found.join() === "0,0" && keys.length === 0 && touched.length === 0, detail: JSON.stringify({ found, keys, touched }) };
+  },
+  async P22() {
+    boot({});
+    await wait();
+    await click(".switcher button", "Handoffs");
+    const line = document.querySelector(".handoffsView .planLine")?.textContent || "";
+    return { ok: state.view === "handoffs" && /no handoff list/.test(line) && !/later update/.test(line), detail: JSON.stringify({ view: state.view, line }) };
   },
 };
 (async () => {

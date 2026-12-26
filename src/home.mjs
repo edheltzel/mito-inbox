@@ -48,7 +48,8 @@ import { allConvosImpl, statsImpl } from "./threads.mjs";
 import { useSync } from "./sync.mjs";
 import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
-import { laterImpl, switcherImpl } from "./ui/shell.mjs";
+import { plansImpl } from "./ui/plans.mjs";
+import { switcherImpl } from "./ui/shell.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
@@ -1898,7 +1899,7 @@ export default ({ h, hooks, icon, tokens }) =>
         theme,
         h("style", null, threadStyle),
         switcherImpl(() => ({ h, icon, setState, view })),
-        laterImpl(() => ({ h, view })),
+        plansImpl(() => ({ h, view })),
         view === "todos" &&
           todosImpl(() => ({
             button,
