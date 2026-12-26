@@ -78,6 +78,8 @@ Native asks with their choices and brief, running lanes with their current step,
 
 ## Using the inbox
 
+Every feature, with what it does and where to find it, is listed in [Features](docs/features.md).
+
 - **Threads.** One thread holds one piece of work: a board card, or a lane when it has no card. A new message marks the thread unread again. Opening it marks the whole thread read. Split into own thread moves one message out. Split lane moves all of one lane's messages. The original thread keeps a marker with Rejoin.
 - **Group** switches between Task (threads, the default), Single messages, Project, Type and Status.
 - **Side menu.** Inbox, Unread and the Question, Review request, Blocker and FYI rows each show a count. Archived, Projects, Decisions (when rules are on) and Settings follow.
