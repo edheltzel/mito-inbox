@@ -1698,3 +1698,193 @@ test("U12-20/24: file URLs are paths, not URLs: decoded and shown project-relati
   assert.equal(by("w").noteOutside, false);
   for (const s of strings(snap)) assert.ok(!/\/Users\/|file:/.test(s), s);
 });
+
+const noteOf = async (w, value, extra = "") => {
+  const f = join(w.root, "repos", "Demo");
+  w.list(f, ["2026-12-01 N +demo id:n note:" + value + extra]);
+  w.addGlobal("2026-11-01 Demo2 +demo2 @route todo:" + f + "/todo.txt");
+  const snap = await read(w);
+  return snap.items.find((i) => i.id === "n");
+};
+
+const demoWorld = () => {
+  const w = world();
+  const folder = join(w.root, "repos", "Demo");
+  w.project("Demo", ["placeholder"]);
+  return { w, folder };
+};
+
+const leaks = (snap, w) => {
+  for (const s of strings(snap)) {
+    assert.ok(!s.includes(w.root), s);
+    assert.ok(!s.includes("/Users/"), s);
+  }
+};
+
+test("U12-25: file URL query and fragment never carry a path", async () => {
+  for (const tail of [
+    "#%2FUsers%2Fprivate%2Fsecret.md",
+    "#/Users/private/secret.md",
+    "?/Users/private/secret.md",
+    "#HOME/docs/p.md",
+    "#frag/../../../../../../outside/x",
+  ]) {
+    const { w, folder } = demoWorld();
+    const t = tail.replace("HOME", w.home);
+    const url = "file://" + folder + "/a.md" + t;
+    w.list(folder, ["2026-12-01 N +demo id:n note:" + url + " report:" + url + " pr:" + url]);
+    const snap = await read(w);
+    const i = snap.items.find((x) => x.id === "n");
+    for (const v of [i.note, i.report, i.pr]) assert.equal(v, "a.md", tail);
+    assert.ok(i.raw.endsWith("note:a.md report:a.md pr:a.md"), i.raw);
+    assert.equal(i.noteOutside, false, tail);
+    leaks(snap, w);
+  }
+});
+
+test("U12-26: alternate file URL spellings are normalized", async () => {
+  const { w, folder } = demoWorld();
+  const cases = [
+    ["file:Users/private/secret.md", "…/secret.md", true],
+    ["file:%2FUsers%2Fprivate%2Fsecret.md", "…/secret.md", true],
+    ["file:/Users/private/secret.md", "…/secret.md", true],
+    ["file://LOCALHOST" + folder + "/a%20b", "a%20b", false],
+    ["FILE://localhost" + folder + "/a%20b", "a%20b", false],
+  ];
+  for (const [url, shown, out] of cases) {
+    w.list(folder, ["2026-12-01 N +demo id:n note:" + url + " pr:" + url]);
+    const snap = await read(w);
+    const i = snap.items.find((x) => x.id === "n");
+    assert.equal(i.note, shown, url);
+    assert.equal(i.pr, shown, url);
+    assert.ok(i.raw.endsWith("note:" + shown + " pr:" + shown), i.raw);
+    assert.equal(i.noteOutside, out, url);
+    leaks(snap, w);
+  }
+});
+
+test("U12-27: task tags with path-like values and drive paths are scrubbed in raw and fields", async () => {
+  const { w, folder } = demoWorld();
+  w.list(folder, [
+    "2026-12-01 N +demo id://Users/private/id dep://Users/private/d pr://Users/private/pr other://Users/private/other",
+    "2026-12-01 D +demo id:d note:C://Users/private/a.md report:C://Users/private/a.md pr:C://Users/private/a.md",
+  ]);
+  const snap = await read(w);
+  const n = snap.items.find((x) => x.n === 1 && x.route);
+  assert.equal(n.id, "…/id");
+  assert.deepEqual(n.deps, ["…/d"]);
+  assert.equal(n.pr, "…/pr");
+  assert.ok(n.raw.endsWith("id:…/id dep:…/d pr:…/pr other:…/other"), n.raw);
+  const d = snap.items.find((x) => x.n === 2 && x.route);
+  for (const v of [d.note, d.report, d.pr]) assert.equal(v, "…/a.md");
+  assert.equal(d.noteOutside, true);
+  assert.ok(d.raw.endsWith("note:…/a.md report:…/a.md pr:…/a.md"), d.raw);
+  leaks(snap, w);
+});
+
+test("U12-28: + and @ tags with paths are scrubbed in raw as well as projects and contexts", async () => {
+  const { w, folder } = demoWorld();
+  w.list(folder, ["2026-12-01 N +demo +/Users/private/tag @/Users/private/ctx id:test"]);
+  const snap = await read(w);
+  const i = snap.items.find((x) => x.id === "test");
+  assert.ok(i.raw.endsWith("+demo +…/tag @…/ctx id:test"), i.raw);
+  assert.deepEqual(i.projects, ["demo", "…/tag"]);
+  assert.deepEqual(i.contexts, ["…/ctx"]);
+  leaks(snap, w);
+});
+
+test("U12-29: allowlisted URLs survive byte for byte, also with punctuation", async () => {
+  const { w, folder } = demoWorld();
+  const mail = "mailto:a@e.test?body=/hello/world";
+  const par = "(https://e.test/a,//b/c)";
+  w.list(folder, ["2026-12-01 N +demo id:n note:" + mail + " " + par + " see " + mail + "."]);
+  const snap = await read(w);
+  const i = snap.items.find((x) => x.id === "n");
+  assert.equal(i.note, mail);
+  assert.ok(i.raw.endsWith("note:" + mail + " " + par + " see " + mail + "."), i.raw);
+  assert.equal(i.noteOutside, false);
+});
+
+test("U12-30: state folder identity is resolved once; .. and backslash names do not alias", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  const state = join(w.root, "state");
+  const idOf = async (dir) => (await read(w, { stateDir: dir })).routes[0].id;
+  const known = await idOf(state);
+  assert.equal(await idOf(state), known);
+  const alias = join(w.root, "alias");
+  symlinkSync(state, alias);
+  mkdirSync(join(state, "child"), { mode: 0o700 });
+  assert.notEqual(await idOf(alias + "/child/.."), known);
+  assert.notEqual(await idOf(state + "/child/.."), known);
+  const sibling = state + "\\";
+  const other = await idOf(sibling);
+  assert.notEqual(other, known);
+  assert.ok(existsSync(join(sibling, "route.key")));
+  assert.equal(await idOf(sibling), other);
+});
+
+const FORMS = (w, folder) => [
+  "/Users/nobody/secret.md",
+  join(w.home, "docs", "a.md"),
+  folder + "/docs/a.md",
+  "/Users/nobody/a%20b.md",
+  "%2FUsers%2Fnobody%2Fsecret.md",
+  "file:///Users/nobody/a%20b.md",
+  "FILE:///Users/nobody/x.md",
+  "file:Users/nobody/x.md",
+  "file:%2FUsers%2Fnobody%2Fx.md",
+  "file://LOCALHOST/Users/nobody/x.md",
+  "file://" + folder + "/a.md?/Users/nobody/q.md",
+  "file://" + folder + "/a.md#/Users/nobody/f.md",
+  "file://" + join(w.home, "x.md") + "#" + w.home + "/y.md",
+  "file:///C:/Users/nobody/x.md",
+  "C:\\Users\\nobody\\a.md",
+  "C:/Users/nobody/a.md",
+  "C://Users/nobody/a.md",
+  "pr://Users/nobody/y",
+  "123abc://Users/nobody/y",
+  "bad_scheme://Users/nobody/y",
+  "other://Users/nobody/y",
+  "~/docs/a.md",
+];
+const KEEP = [
+  "https://e.test/a,//b/c",
+  "mailto:a@e.test?body=/hello/world",
+  "https://e.test/?q=//Work/Folder/a.md",
+];
+const KINDS = ["", "+", "@", "id:", "dep:", "pr:", "note:", "report:", "other:"];
+const WRAPS = [(s) => s, (s) => "(" + s + ")", (s) => s + ","];
+
+test("U12-31: every token kind and path form leaves no path, raw agrees with fields, allowed URLs stay whole", async () => {
+  const { w, folder } = demoWorld();
+  const combos = [];
+  for (const kind of KINDS)
+    for (const [wi, wrap] of WRAPS.entries())
+      for (const form of [...FORMS(w, folder), ...KEEP])
+        combos.push({ kind, wi, form, keep: KEEP.includes(form), token: wrap(kind + form) });
+  w.list(folder, combos.map((c, i) => "2026-12-01 T" + i + " +demo " + c.token));
+  const snap = await read(w);
+  assert.equal(snap.error, undefined);
+  for (const s of strings(snap)) {
+    assert.ok(!s.includes(w.home), s);
+    assert.ok(!s.includes("/Users/"), s);
+    assert.ok(!s.includes("/private/"), s);
+  }
+  const keyOf = { "id:": "id", "pr:": "pr", "note:": "note", "report:": "report" };
+  combos.forEach((c, i) => {
+    const item = snap.items.find((x) => x.route && x.n === i + 1);
+    const label = JSON.stringify(c.token);
+    const toks = item.raw.split(/\s+/);
+    assert.equal(toks.slice(0, 3).join(" "), "2026-12-01 T" + i + " +demo", label);
+    const got = toks[3];
+    if (c.keep) assert.equal(got, c.token, label);
+    if (c.wi !== 0) return;
+    const key = keyOf[c.kind];
+    if (key) assert.equal(item[key], got.slice(c.kind.length), label);
+    if (c.kind === "dep:") assert.deepEqual(item.deps, [got.slice(4)], label);
+    if (c.kind === "+") assert.ok(item.projects.includes(got.slice(1)), label);
+    if (c.kind === "@") assert.ok(item.contexts.includes(got.slice(1)), label);
+    if (c.kind === "") assert.ok(!c.keep || got === c.form, label);
+  });
+});
