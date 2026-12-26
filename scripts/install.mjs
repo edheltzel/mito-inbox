@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -47,7 +47,9 @@ if (preset) {
   };
   if (names.length) {
     manifest.helper = {
-      run: [preset.helper.runner, join(resolve(dir), helperFile), ...names].join(" "),
+      run: [preset.helper.runner, helperFile, ...names].join(" "),
+      port: preset.helper.port,
+      hint: preset.helper.hint,
     };
     for (const name of names) manifest.pulses.push(...preset.addons[name].pulses);
   }

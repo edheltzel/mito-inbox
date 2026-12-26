@@ -97,7 +97,9 @@ for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
   const names = set.split(",");
   const label = "--ed --with " + set;
   expect(label + ": helper declared", m.helper && existsSync(join(dir, "mito-inbox-helper.mjs")));
-  expect(label + ": run line carries the names as arguments", JSON.stringify(m.helper?.run?.split(" ").slice(-names.length)) === JSON.stringify(names));
+  expect(label + ": run line is bun, a script beside the manifest, then the names", m.helper?.run === ["bun", "mito-inbox-helper.mjs", ...names].join(" "));
+  expect(label + ": helper port and hint like pick-up.json", m.helper?.port === 48792 && typeof m.helper?.hint === "string");
+  expect(label + ": add-on pulses map an id", m.pulses.slice(3).every((p) => p.map?.id && p.url.startsWith("http://127.0.0.1:48792/")));
   expect(label + ": run line has no commas", !m.helper?.run?.includes(","));
   const added = ids(m).filter((id) => !["git", "sessions", "tabs"].includes(id));
   expect(label + ": pulses only for named add-ons", added.every((id) => names.includes(id)) && names.filter((n) => n !== "muse").every((n) => added.includes(n)));
@@ -107,7 +109,7 @@ for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
 {
   const dir = tmp("with-alone");
   install(dir, "--with", "todo");
-  expect("--with alone implies --ed", manifestOf(dir).helper?.run?.endsWith(" todo"));
+  expect("--with alone implies --ed", manifestOf(dir).helper?.run === "bun mito-inbox-helper.mjs todo");
 }
 
 expect("unknown add-on stops the install", fails("--ed", "--with", "todo,bogus"));
