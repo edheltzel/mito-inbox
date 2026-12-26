@@ -562,7 +562,12 @@ const FOREIGN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 const ALLOWED = new Set(["http:", "https:", "mailto:", "tel:", "sms:", "ftp:", "ftps:"]);
 const HIERARCHICAL = new Set(["http:", "https:", "ftp:", "ftps:"]);
 const LEAD = /^[(\[<"']*/;
-const TRAIL = /[)\]>"',.;:!?]*$/;
+const TRAIL_CHARS = new Set(")]>\"',.;:!?");
+const trailAt = (text) => {
+  let end = text.length;
+  while (end > 0 && TRAIL_CHARS.has(text[end - 1])) end--;
+  return end;
+};
 
 function homesOf(home) {
   const homes = [resolve(home)];
@@ -674,15 +679,33 @@ function plainValue(core, folders, homes, found, bare = false) {
   });
 }
 
-function scrubCore(core, folders, homes, found, bare = true) {
-  if (core.length > 1 && /^[+@]/.test(core))
-    return core[0] + scrubCore(core.slice(1), folders, homes, found);
-  if (allowedUrl(core)) return core;
-  if (/^file:/i.test(core)) return fileValue(core, folders, homes, found);
-  if (/^[A-Za-z]:[\\/]/.test(core)) return plainValue(core, folders, homes, found);
-  const tag = /^([^\s:/\\]+):(.+)$/s.exec(core);
-  if (tag) return tag[1] + ":" + scrubCore(tag[2], folders, homes, found, false);
-  return plainValue(core, folders, homes, found, bare);
+const NAME_END = /[\s:/\\]/;
+
+function scrubCore(text, folders, homes, found, bare = true) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const core = at ? text.slice(at) : text;
+    if (core.length > 1 && (core[0] === "+" || core[0] === "@")) {
+      out += core[0];
+      at++;
+      bare = true;
+      continue;
+    }
+    if (allowedUrl(core)) return out + core;
+    if (/^file:/i.test(core)) return out + fileValue(core, folders, homes, found);
+    if (/^[A-Za-z]:[\\/]/.test(core))
+      return out + plainValue(core, folders, homes, found);
+    let name = 0;
+    while (name < core.length && !NAME_END.test(core[name])) name++;
+    if (name > 0 && core[name] === ":" && name + 1 < core.length) {
+      out += core.slice(0, name + 1);
+      at += name + 1;
+      bare = false;
+      continue;
+    }
+    return out + plainValue(core, folders, homes, found, bare);
+  }
 }
 
 function mapTokens(text, change) {
@@ -692,8 +715,9 @@ function mapTokens(text, change) {
       if (i % 2) return token;
       const lead = LEAD.exec(token)[0];
       const rest = token.slice(lead.length);
-      const trail = TRAIL.exec(rest)[0];
-      const core = rest.slice(0, rest.length - trail.length);
+      const end = trailAt(rest);
+      const core = rest.slice(0, end);
+      const trail = rest.slice(end);
       return core ? lead + change(core) + trail : token;
     })
     .join("");
@@ -872,6 +896,8 @@ async function readTodosPrivate({
   const items = [];
   const homes = homesOf(home);
   const origin = new Map();
+  const idScopes = new Map();
+  const idRows = [];
   for (const { route, rows } of sources) {
     const rid = route && routeId(route.folder);
     const where = route && { id: rid, tag: route.tag, name: route.name };
@@ -914,14 +940,14 @@ async function readTodosPrivate({
         order: order++,
       };
       items.push(item);
+      if (id) {
+        idScopes.set(id, new Set(idScopes.get(id)).add(route ? rid : PERSONAL));
+        idRows.push({ item, id });
+      }
       if (route) origin.set(item, { folder: route.folder, note: privateNote, id });
     }
   }
-  const scopes = new Map();
-  for (const item of items)
-    if (item.id)
-      scopes.set(item.id, new Set(scopes.get(item.id)).add(item.route?.id ?? PERSONAL));
-  for (const item of items) if (scopes.get(item.id)?.size > 1) item.noteKey = null;
+  for (const { item, id } of idRows) if (idScopes.get(id).size > 1) item.noteKey = null;
   items.sort(byRank);
   for (const item of items) delete item.order;
   const requests = items
