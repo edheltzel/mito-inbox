@@ -1,7 +1,28 @@
-import { STATES, STATE_LABEL, DEFAULT_STATES, foldKey, isOpen, toggleState } from "../grouping.mjs";
+import {
+  STATES,
+  STATE_LABEL,
+  DEFAULT_STATES,
+  foldKey,
+  isOpen,
+  toggleState,
+} from "../grouping.mjs";
 
 export function groupFilterImpl(ctx) {
-  const { button, checkSet, closePopover, counts, filterMenu, h, icon, id, label, picked, popup, setPicked, total } = ctx();
+  const {
+    button,
+    checkSet,
+    closePopover,
+    counts,
+    filterMenu,
+    h,
+    icon,
+    id,
+    label,
+    picked,
+    popup,
+    setPicked,
+    total,
+  } = ctx();
   const chosen = picked || DEFAULT_STATES;
   const flip = (state) => setPicked(toggleState(picked, state));
   return h(
@@ -29,7 +50,17 @@ export function groupFilterImpl(ctx) {
         h("small", { role: "status" }, total + (total === 1 ? " task" : " tasks")),
         picked.map((state) =>
           button(
-            { key: state, "aria-label": "Remove " + STATE_LABEL[state], onClick: () => flip(state) },
+            {
+              key: state,
+              "aria-label": "Remove " + STATE_LABEL[state],
+              onClick: (e) => {
+                e.currentTarget
+                  .closest(".bar")
+                  ?.querySelector(".toolLine button")
+                  ?.focus();
+                flip(state);
+              },
+            },
             "State: " + STATE_LABEL[state],
             icon("x"),
           ),
@@ -39,7 +70,8 @@ export function groupFilterImpl(ctx) {
 }
 
 export function groupTreeImpl(ctx) {
-  const { button, count, folded, h, icon, lead, renderRow, scope, toggleFold, view } = ctx();
+  const { button, count, folded, h, icon, lead, renderRow, scope, toggleFold, view } =
+    ctx();
   const head = (level, key, label, n, open) =>
     h(
       level === "project" ? "h3" : "div",
@@ -52,13 +84,13 @@ export function groupTreeImpl(ctx) {
           "aria-expanded": open,
           onClick: () => toggleFold(key),
         },
-        label,
+        h("span", { className: "groupTitle" }, label),
         count(n, label + " · tasks"),
         icon(open ? "chevron-down" : "chevron-right"),
       ),
     );
   return view.projects.map((p) => {
-    const pk = foldKey(scope, p.key);
+    const pk = foldKey(scope, "project", p.key);
     const pOpen = isOpen(folded, pk, true);
     return h(
       "section",
@@ -66,9 +98,9 @@ export function groupTreeImpl(ctx) {
       head("project", pk, p.title, p.count, pOpen),
       pOpen &&
         p.lanes.map((l) => {
-          const lk = foldKey(scope, p.key, l.id);
+          const lk = foldKey(scope, "lane", p.key, l.id);
           const lOpen = isOpen(folded, lk, true);
-          const dk = foldKey(lk, view.picked ? "shown" : "done");
+          const dk = foldKey(scope, view.picked ? "shown" : "done", p.key, l.id);
           const dOpen = isOpen(folded, dk, !!view.picked);
           return h(
             "div",
@@ -79,7 +111,11 @@ export function groupTreeImpl(ctx) {
                 "div",
                 null,
                 !!l.open.length &&
-                  h("ul", { "aria-label": l.title }, l.open.map((item) => renderRow(item, l))),
+                  h(
+                    "ul",
+                    { "aria-label": l.title },
+                    l.open.map((item) => renderRow(item, l)),
+                  ),
                 !!l.done.length &&
                   h(
                     "div",

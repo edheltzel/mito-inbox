@@ -7,7 +7,21 @@ export const STATE_LABEL = {
 };
 export const DEFAULT_STATES = ["todo", "doing", "blocked"];
 
-export const foldKey = (...parts) => parts.join(":");
+export const foldKey = (scope, ...parts) => scope + ":" + JSON.stringify(parts);
+
+export function liveKeys(scope, projects) {
+  const keys = new Set();
+  for (const p of projects) {
+    keys.add(foldKey(scope, "project", p.key));
+    for (const l of p.lanes)
+      for (const level of ["lane", "done", "shown"])
+        keys.add(foldKey(scope, level, p.key, l.id));
+  }
+  return keys;
+}
+
+export const pruneFold = (folded, scope, live) =>
+  folded.filter((k) => !k.startsWith(scope + ":[") || live.has(k));
 
 export const isOpen = (folded, key, defaultOpen) =>
   folded.includes(key) ? !defaultOpen : defaultOpen;
@@ -23,7 +37,8 @@ export function toggleState(picked, id) {
   const now = picked || DEFAULT_STATES;
   const next = STATES.filter((s) => (s === id ? !now.includes(s) : now.includes(s)));
   const same =
-    next.length === DEFAULT_STATES.length && next.every((s, i) => s === DEFAULT_STATES[i]);
+    next.length === DEFAULT_STATES.length &&
+    next.every((s, i) => s === DEFAULT_STATES[i]);
   return next.length && !same ? next : null;
 }
 
@@ -43,7 +58,7 @@ export function groupView(projects, picked) {
       lanes.push({
         id: l.id,
         title: l.title,
-        count: live.length ? open.length : done.length,
+        count: open.length,
         open,
         done,
       });

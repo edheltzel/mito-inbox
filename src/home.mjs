@@ -50,6 +50,7 @@ import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
+import { pruneFold } from "./grouping.mjs";
 import { groupKeysImpl } from "./ui/grouping.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
@@ -76,9 +77,14 @@ export default ({ h, hooks, icon, tokens }) =>
     const search = hooks.useRef(null),
       panel = hooks.useRef(null);
     const trigger = hooks.useRef(null);
-    const popover = ["filters", "sort", "group", "help", "actions", "todoFilter"].includes(
-      popup,
-    );
+    const popover = [
+      "filters",
+      "sort",
+      "group",
+      "help",
+      "actions",
+      "todoFilter",
+    ].includes(popup);
     function closePopover() {
       menu(null);
       trigger.current?.focus();
@@ -1920,8 +1926,8 @@ export default ({ h, hooks, icon, tokens }) =>
             picked: todoPicked,
             popup,
             setPicked: setTodoPicked,
-            toggleFold: (key) => {
-              const list = cell.state.fold || [];
+            toggleFold: (key, live) => {
+              const list = pruneFold(cell.state.fold || [], "todos", live);
               setState({
                 set: {
                   fold: list.includes(key)

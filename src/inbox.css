@@ -756,6 +756,10 @@
   flex: 1;
   min-width: 0;
 }
+.home .groupTitle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .home .heading[data-level="project"] {
   color: var(--fg);
   font-size: 13px;
