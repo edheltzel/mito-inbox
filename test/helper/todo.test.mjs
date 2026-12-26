@@ -2087,22 +2087,91 @@ const tokenRow = async (text) => {
 };
 
 const D44 = [
-  ["U12-32: wrapped absolute note", "note:[/Applications/Secret/x]", { note: "[…/x]", raw: "note:[…/x]", outside: true }],
-  ["U12-32: inline code absolute title", "see `/Applications/Demo/a.md` now", { raw: "see `…/a.md` now" }],
-  ["U12-32: wrapped file: without slash", "note:(file:Users/guest/doc.md)", { note: "(…/doc.md)", raw: "note:(…/doc.md)", outside: true }],
-  ["U12-32: wrapped project file URL with query", "note:(file://P/docs/a.md?ignored=/srv/y)", { note: "(docs/a.md)", raw: "note:(docs/a.md)", outside: false }],
-  ["U12-33: double-encoded path with a colon", "note:%252FUsers%252Fguest%252Fdir:secret.md", { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true }],
-  ["U12-33: single-encoded path with a colon", "note:%2FUsers%2Fguest%2Fdir:secret.md", { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true }],
-  ["U12-33: double-encoded path without a colon", "note:%252FApplications%252FSecret%252Fdoc.md", { note: "…/doc.md", raw: "note:…/doc.md", outside: true }],
-  ["U12-35: tagged URL with a path in the query", "note:docs/page.md pr:https://e.test/?q=/tmp/a", { note: "docs/page.md", raw: "note:docs/page.md pr:https://e.test/?q=/tmp/a", outside: false, pr: "https://e.test/?q=/tmp/a" }],
-  ["U12-35: mailto with a path in the query", "note:mailto:alice@example.com?body=/home/team", { note: "mailto:alice@example.com?body=/home/team", raw: "note:mailto:alice@example.com?body=/home/team", outside: false }],
-  ["U12-36: IPv6 host", "note:https://[2001:db8::1]", { note: "https://[2001:db8::1]", raw: "note:https://[2001:db8::1]", outside: false }],
-  ["U12-36: dot segment keeps the project root", "note:file://P/docs/..", { note: ".", raw: "note:.", outside: false }],
-  ["U12-36: file URL query punctuation", "note:file://P/a.md?x=!!", { note: "a.md", raw: "note:a.md", outside: false }],
-  ["U12-39: file:line:column prose", "prop validation with file:line:column", { raw: "prop validation with file:line:column" }],
-  ["D-44: a slash in prose is shown as a path", "and/or", { raw: "…/or" }],
-  ["D-44: https with a path query stays whole", "https://e.test/?q=/tmp/a", { raw: "https://e.test/?q=/tmp/a" }],
-  ["D-44: https IPv6 stays whole", "https://[2001:db8::1]", { raw: "https://[2001:db8::1]" }],
+  [
+    "U12-32: wrapped absolute note",
+    "note:[/Applications/Secret/x]",
+    { note: "[…/x]", raw: "note:[…/x]", outside: true },
+  ],
+  [
+    "U12-32: inline code absolute title",
+    "see `/Applications/Demo/a.md` now",
+    { raw: "see `…/a.md` now" },
+  ],
+  [
+    "U12-32: wrapped file: without slash",
+    "note:(file:Users/guest/doc.md)",
+    { note: "(…/doc.md)", raw: "note:(…/doc.md)", outside: true },
+  ],
+  [
+    "U12-32: wrapped project file URL with query",
+    "note:(file://P/docs/a.md?ignored=/srv/y)",
+    { note: "(docs/a.md)", raw: "note:(docs/a.md)", outside: false },
+  ],
+  [
+    "U12-33: double-encoded path with a colon",
+    "note:%252FUsers%252Fguest%252Fdir:secret.md",
+    { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true },
+  ],
+  [
+    "U12-33: single-encoded path with a colon",
+    "note:%2FUsers%2Fguest%2Fdir:secret.md",
+    { note: "…/dir:secret.md", raw: "note:…/dir:secret.md", outside: true },
+  ],
+  [
+    "U12-33: double-encoded path without a colon",
+    "note:%252FApplications%252FSecret%252Fdoc.md",
+    { note: "…/doc.md", raw: "note:…/doc.md", outside: true },
+  ],
+  [
+    "U12-35: tagged URL with a path in the query",
+    "note:docs/page.md pr:https://e.test/?q=/tmp/a",
+    {
+      note: "docs/page.md",
+      raw: "note:docs/page.md pr:https://e.test/?q=/tmp/a",
+      outside: false,
+      pr: "https://e.test/?q=/tmp/a",
+    },
+  ],
+  [
+    "U12-35: mailto with a path in the query",
+    "note:mailto:alice@example.com?body=/home/team",
+    {
+      note: "mailto:alice@example.com?body=/home/team",
+      raw: "note:mailto:alice@example.com?body=/home/team",
+      outside: false,
+    },
+  ],
+  [
+    "U12-36: IPv6 host",
+    "note:https://[2001:db8::1]",
+    { note: "https://[2001:db8::1]", raw: "note:https://[2001:db8::1]", outside: false },
+  ],
+  [
+    "U12-36: dot segment keeps the project root",
+    "note:file://P/docs/..",
+    { note: ".", raw: "note:.", outside: false },
+  ],
+  [
+    "U12-36: file URL query punctuation",
+    "note:file://P/a.md?x=!!",
+    { note: "a.md", raw: "note:a.md", outside: false },
+  ],
+  [
+    "U12-39: file:line:column prose",
+    "prop validation with file:line:column",
+    { raw: "prop validation with file:line:column" },
+  ],
+  ["D-47: and/or stays unchanged", "and/or", { raw: "and/or" }],
+  [
+    "D-44: https with a path query stays whole",
+    "https://e.test/?q=/tmp/a",
+    { raw: "https://e.test/?q=/tmp/a" },
+  ],
+  [
+    "D-44: https IPv6 stays whole",
+    "https://[2001:db8::1]",
+    { raw: "https://[2001:db8::1]" },
+  ],
 ];
 
 for (const [name, text, want] of D44) {
@@ -2125,4 +2194,22 @@ test("D-44: another token never sets noteOutside", async () => {
   assert.equal(item.noteOutside, false);
   assert.equal(item.note, "docs/a.md");
   assert.ok(item.raw.endsWith("note:docs/a.md report:…/y.md see …/z"), item.raw);
+});
+
+test("D-47: relative paths, branch names and slash words stay byte for byte", async () => {
+  const text =
+    "public/robots.txt docs/plans/x.md feat/site-seo a/b 60/40 go/no-go. github.com/edheltzel/Ecko (src/pages/favorites.astro) report:.empryo/tmp/s8/ Alt+Shift+J/K [snap]/[unit]/[self]/[manual]";
+  const { item } = await tokenRow(text);
+  assert.ok(item.raw.endsWith(text), item.raw);
+  assert.equal(item.noteOutside, false);
+});
+
+test("D-47: an absolute start after a separator is shortened", async () => {
+  const { item } = await tokenRow("key=/Users/x/y see:/srv/a/b (/opt/c/d) a,/var/e/f");
+  assert.ok(item.raw.endsWith("key=…/y see:…/b (…/d) a,…/f"), item.raw);
+});
+
+test("D-47: tilde, backslash and drive starts are shortened", async () => {
+  const { item } = await tokenRow("~/q/r \\Users\\z\\k C:\\a\\b C:/c/d");
+  assert.ok(item.raw.endsWith("~/q/r …/k …/b …/d"), item.raw);
 });
