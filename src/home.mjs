@@ -50,6 +50,7 @@ import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
+import { groupKeysImpl } from "./ui/grouping.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
@@ -71,10 +72,13 @@ export default ({ h, hooks, icon, tokens }) =>
       ...(host.hot?.data.inbox || host.hot?.data.atlas),
     });
     const [popup, menu] = hooks.useState(null);
+    const [todoPicked, setTodoPicked] = hooks.useState(null);
     const search = hooks.useRef(null),
       panel = hooks.useRef(null);
     const trigger = hooks.useRef(null);
-    const popover = ["filters", "sort", "group", "help", "actions"].includes(popup);
+    const popover = ["filters", "sort", "group", "help", "actions", "todoFilter"].includes(
+      popup,
+    );
     function closePopover() {
       menu(null);
       trigger.current?.focus();
@@ -922,6 +926,8 @@ export default ({ h, hooks, icon, tokens }) =>
       (target || search.current || panel.current)?.focus();
     }
     function keys(e) {
+      if ((cell.state.view || "inbox") === "todos")
+        return groupKeysImpl(() => ({ closePopover, id: "todoFilter", panel, popup }), e);
       if ((cell.state.view || "inbox") !== "inbox") return;
       return keysImpl(
         () => ({
@@ -1904,8 +1910,26 @@ export default ({ h, hooks, icon, tokens }) =>
         view === "todos" &&
           todosImpl(() => ({
             button,
+            checkSet,
+            closePopover,
+            count,
+            filterMenu,
+            folded: cell.state.fold || [],
             h,
             icon,
+            picked: todoPicked,
+            popup,
+            setPicked: setTodoPicked,
+            toggleFold: (key) => {
+              const list = cell.state.fold || [];
+              setState({
+                set: {
+                  fold: list.includes(key)
+                    ? list.filter((k) => k !== key)
+                    : [...list, key],
+                },
+              });
+            },
             error: lanes.error,
             lanes: lanes.data?.lanes,
             note:

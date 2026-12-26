@@ -736,14 +736,45 @@
   margin: 16px 8px;
   color: var(--dim);
 }
-.home .todosView {
-  padding: 8px;
+.home .todosView.threads {
+  padding: 0 8px 8px;
+  overflow: visible;
 }
 .home .todoProject h3 {
-  margin: 12px 0 4px;
+  margin: 0;
+  font: inherit;
+  letter-spacing: 0;
 }
-.home .todoLane h4 {
-  margin: 8px 0 2px;
+.home .todosView .toolLine > button {
+  flex: 0 0 auto;
+}
+.home .groupHead {
+  display: flex;
+  align-items: center;
+}
+.home .groupHead .heading {
+  flex: 1;
+  min-width: 0;
+}
+.home .heading[data-level="project"] {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.home .heading[data-level="lane"],
+.home .heading[data-level="done"] {
+  border-top: 0;
+  margin: 0;
+  padding: 8px 8px 8px 20px;
+}
+.home .heading[data-level="lane"] {
+  color: var(--dim);
+}
+.home .heading:is([data-level="lane"], [data-level="done"])[aria-expanded="true"] {
+  background: transparent;
+}
+.home .heading:is([data-level="lane"], [data-level="done"])[aria-expanded="true"]:hover {
+  background: var(--soft);
 }
 .home .todoRow button.todoOpen {
   display: flex;
@@ -754,8 +785,8 @@
 }
 .home .todoLane ul {
   list-style: none;
-  margin: 0 0 8px;
-  padding: 0 0 0 28px;
+  margin: 0 0 4px;
+  padding: 0 0 0 36px;
 }
 .home .todoRow {
   display: flex;

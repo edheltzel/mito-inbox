@@ -1,11 +1,48 @@
+import { stateCounts, groupView } from "../grouping.mjs";
 import { todoGroups, todoLabel } from "../todos.mjs";
+import { groupFilterImpl, groupTreeImpl } from "./grouping.mjs";
 
 export function todosImpl(ctx) {
-  const { button, error, h, icon, lanes, note, open, retry } = ctx();
+  const {
+    button,
+    checkSet,
+    closePopover,
+    count,
+    error,
+    filterMenu,
+    folded,
+    h,
+    icon,
+    lanes,
+    note,
+    open,
+    picked,
+    popup,
+    retry,
+    setPicked,
+    toggleFold,
+  } = ctx();
   const groups = todoGroups(lanes);
+  const view = groupView(groups, picked);
+  const row = (t, l) =>
+    h(
+      "li",
+      { key: t.i, className: "todoRow s-" + t.state },
+      button(
+        {
+          className: "todoOpen",
+          "data-control": "Open lane",
+          title: "Open this lane's thread in the Inbox",
+          onClick: () => open(l.id),
+        },
+        icon("list-checks"),
+        h("span", { className: "todoState" }, todoLabel(t.state)),
+        h("span", { className: "todoText" }, t.text),
+      ),
+    );
   return h(
     "div",
-    { className: "todosView", "aria-label": "To-dos" },
+    { className: "todosView threads", "aria-label": "To-dos" },
     error &&
       h(
         "p",
@@ -23,40 +60,35 @@ export function todosImpl(ctx) {
     !groups.length &&
       !error &&
       h("p", { className: "later", role: "status" }, "No lane has tasks right now."),
-    groups.map((p) =>
-      h(
-        "section",
-        { key: p.key, className: "todoProject", "aria-label": p.title },
-        h("h3", null, p.title),
-        p.lanes.map((l) =>
-          h(
-            "div",
-            { key: l.id, className: "todoLane" },
-            h("h4", null, l.title),
-            h(
-              "ul",
-              null,
-              l.todos.map((t) =>
-                h(
-                  "li",
-                  { key: t.i, className: "todoRow s-" + t.state },
-                  button(
-                    {
-                      className: "todoOpen",
-                      "data-control": "Open lane",
-                      title: "Open this lane's thread in the Inbox",
-                      onClick: () => open(l.id),
-                    },
-                    icon("list-checks"),
-                    h("span", { className: "todoState" }, todoLabel(t.state)),
-                    h("span", { className: "todoText" }, t.text),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+    !!groups.length &&
+      groupFilterImpl(() => ({
+        button,
+        checkSet,
+        closePopover,
+        counts: stateCounts(groups),
+        filterMenu,
+        h,
+        icon,
+        id: "todoFilter",
+        label: "Filter to-dos",
+        picked,
+        popup,
+        setPicked,
+        total: view.total,
+      })),
+    !!groups.length &&
+      !view.projects.length &&
+      h("p", { className: "later", role: "status" }, "No tasks match this filter."),
+    groupTreeImpl(() => ({
+      button,
+      count,
+      folded,
+      h,
+      icon,
+      renderRow: row,
+      scope: "todos",
+      toggleFold,
+      view,
+    })),
   );
 }

@@ -1,7 +1,7 @@
+import { STATE_LABEL } from "./grouping.mjs";
 import { displayTitle, name, root } from "./util.mjs";
 
 const ORDER = ["doing", "blocked", "todo", "done"];
-const LABEL = { doing: "Doing", blocked: "Blocked", todo: "To do", done: "Done" };
 const GROUP = { in_progress: "doing", pending: "todo", open: "todo", complete: "done" };
 
 export function todoState(state) {
@@ -9,7 +9,7 @@ export function todoState(state) {
   return ORDER.includes(key) ? key : "todo";
 }
 
-export const todoLabel = (state) => LABEL[todoState(state)];
+export const todoLabel = (state) => STATE_LABEL[todoState(state)];
 
 export function todoGroups(lanes) {
   const projects = new Map();
@@ -23,7 +23,7 @@ export function todoGroups(lanes) {
     projects.get(key).lanes.push({
       id: lane.tabId,
       title: displayTitle(lane.label) || lane.tabId,
-      todos: tasks
+      items: tasks
         .map((t, i) => ({ text: t.text.trim(), state: todoState(t.state), i }))
         .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.i - b.i),
     });

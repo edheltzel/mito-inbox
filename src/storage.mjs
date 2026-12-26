@@ -13,6 +13,7 @@ const LISTS = {
   triage: [CAP, "first"],
   unread: [UNREAD_CAP, "first"],
   splits: [CAP, "last"],
+  fold: [CAP, "last"],
   pins: [CAP, "last"],
 };
 
