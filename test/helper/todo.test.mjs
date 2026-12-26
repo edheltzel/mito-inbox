@@ -1657,3 +1657,44 @@ test("U12-23: special mode bits on the state folder or key file are rejected", a
     assert.notEqual(await stateIds(w, dir), known, dirMode.toString(8) + "/" + fileMode.toString(8));
   }
 });
+
+test("U12-20/24: file URLs are paths, not URLs: decoded and shown project-relative, ~/ or outside, on decoded /todo", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["placeholder"]);
+  const enc = (path) => "file://" + encodeURI(path);
+  const inProject = enc(join(folder, "docs", "a b.html"));
+  const inHome = enc(join(w.home, "Documents", "a b.html"));
+  const outside = "file:///Users/nobody/Documents/a%20b.html";
+  w.list(folder, [
+    "2026-12-01 P +demo id:p note:" +
+      inProject +
+      " report:" +
+      inProject +
+      " pr:" +
+      inProject,
+    "2026-12-01 H +demo id:h note:" + inHome + " report:" + inHome + " pr:" + inHome,
+    "2026-12-01 O +demo id:o note:" + outside + " report:" + outside + " pr:" + outside,
+    "2026-12-01 W +demo id:w note:https://e.test/a%20b.html mailto:a@e.test",
+  ]);
+  const snap = await httpTodo(w);
+  const by = (id) => snap.items.find((i) => i.id === id);
+  for (const [id, shown, out] of [
+    ["p", "docs/a%20b.html", false],
+    ["h", "~/Documents/a%20b.html", false],
+    ["o", "…/a%20b.html", true],
+  ]) {
+    const i = by(id);
+    assert.equal(i.note, shown, id);
+    assert.equal(i.report, shown, id);
+    assert.equal(i.pr, shown, id);
+    assert.ok(
+      i.raw.includes("note:" + shown + " report:" + shown + " pr:" + shown),
+      i.raw,
+    );
+    assert.equal(i.noteOutside, out, id);
+  }
+  assert.equal(by("w").note, "https://e.test/a%20b.html");
+  assert.ok(by("w").raw.includes("mailto:a@e.test"), by("w").raw);
+  assert.equal(by("w").noteOutside, false);
+  for (const s of strings(snap)) assert.ok(!/\/Users\/|file:/.test(s), s);
+});
