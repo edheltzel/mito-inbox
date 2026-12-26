@@ -36,6 +36,9 @@ import {
 import * as helper from "../../addons/ed/mito-inbox-helper.mjs";
 import { unpackChunks, jumpFor } from "../../addons/ed/docs-view.mjs";
 
+const perfTest = (name, fn) =>
+  test(name, { skip: process.env.MITO_PERF === "1" ? false : "run npm run test:perf" }, fn);
+
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
 const NY = "America/New_York";
 const NOON = Date.UTC(2026, 11, 25, 17, 0, 0);
@@ -2029,8 +2032,8 @@ const BIG = [
 ];
 
 for (const [name, unit, n, leading] of BIG) {
-  test(
-    "U12-37/38: a 64 KiB token of " + name + " refreshes the whole feed in under 200 ms",
+  perfTest(
+    "perf: U12-37/38: a 64 KiB token of " + name + " refreshes the whole feed in under 200 ms",
     async () => {
       const { w, folder } = demoWorld();
       const normal = "2026-12-01 Normal +demo id:ok";
@@ -2240,7 +2243,7 @@ const rowFor = async (build) => {
   return { item: snap.items.find((i) => i.id === "n"), snap, w, folder };
 };
 
-test("U12-40: a 64 KiB run of trailing periods after x stays linear", async () => {
+perfTest("perf: U12-40: a 64 KiB run of trailing periods after x stays linear", async () => {
   const { w, folder } = demoWorld();
   const feed = createTodoFeed({
     home: w.home,
@@ -2401,7 +2404,7 @@ for (const [label, build, last] of [
 }
 
 for (const [label, prefix] of [["note:", "note:"], ["16 keys", "a:".repeat(16)]]) {
-  test("U12-51: mixed invalid escapes after " + label + " stay under 200 ms", async () => {
+  perfTest("perf: U12-51: mixed invalid escapes after " + label + " stay under 200 ms", async () => {
     const { w, folder } = demoWorld();
     const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
     w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
@@ -2477,7 +2480,7 @@ const TIMED = [
 ];
 
 for (const [name, prefix, unit, homeName] of TIMED) {
-  test("U12-56/57: 64 KiB of " + name + " stays under 200 ms", async () => {
+  perfTest("perf: U12-56/57: 64 KiB of " + name + " stays under 200 ms", async () => {
     const { w, folder } = demoWorld(homeName);
     const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
     w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
@@ -2568,3 +2571,139 @@ test("U12-62: wire is a no-op on every earlier fixture", async () => {
   assert.deepEqual(helper.wire(snap, homes), snap);
   assert.deepEqual(helper.wire(helper.wire(snap, homes), homes), helper.wire(snap, homes));
 });
+
+const WORK_KINDS = () => [
+  ...BIG.map(([name, unit, n, leading]) => [name, leading ? "x" + unit.repeat(n) : bigToken(unit, n)]),
+  ...TIMED.map(([name, prefix, unit]) => [name, (prefix + unit.repeat(65536)).slice(0, 65535) + "x"]),
+];
+
+test("U12-63: scrub work stays under 64 steps per byte for every 64 KiB token kind", () => {
+  const { w, folder } = demoWorld();
+  const homes = helper.homesOf(w.home);
+  for (const [name, token] of WORK_KINDS()) {
+    helper.scrubWork.steps = 0;
+    helper.scrubText(token, [folder], homes, { outside: false }, false);
+    const steps = helper.scrubWork.steps;
+    assert.ok(steps > 0, name + " counted no work");
+    assert.ok(steps <= 64 * token.length, name + " took " + steps + " steps for " + token.length + " bytes");
+  }
+});
+
+const E = (n, hex) => "%" + "25".repeat(n - 1) + hex;
+
+for (const [label, value, last] of [
+  ["encoded equals past the cap", "foo" + E(33, "3D") + "/Users/guest/private", "private"],
+  // control: passes on parent
+  ["encoded equals one before the cap", "foo" + E(32, "3D") + "/Users/guest/private", "private"],
+  ["encoded letter past the cap", "https://e.test/a/" + E(33, "55") + "sers/guest/doc", "doc"],
+]) {
+  test("U12-64: " + label + " is sensitive", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, "…/" + last);
+    assert.equal(item.noteOutside, true);
+  });
+}
+
+test("U12-65: a decoded question mark does not turn a stable value into prose", async () => {
+  const { item, snap, w } = await rowFor(() => "note:~/draft-~%3F");
+  assert.equal(item.noteOutside, true);
+  assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
+});
+
+test("U12-65: file:@~ is a fixed point", async () => {
+  const { snap, w } = await rowFor(() => "note:file:@~");
+  assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
+});
+
+test("U12-65: a value that starts with an ellipsis is final", () => {
+  const homes = ["/ed/home"];
+  const out = helper.wire({ items: [{ note: "…/~?", noteOutside: true, raw: "x note:…/draft-~?" }] }, homes);
+  assert.equal(out.items[0].note, "…/~?");
+  assert.equal(out.items[0].raw, "x note:…/draft-~?");
+});
+
+const fuzzTokens = (count, folder, home) => {
+  let seed = 12345;
+  const next = (n) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % n;
+  };
+  const prefixes = [
+    "",
+    "note:",
+    "+",
+    "@",
+    "id:",
+    "https://e.test/",
+    "mailto:a@e.test?body=",
+    "file://" + folder + "/",
+    "file:",
+    folder + "/",
+    home + "/",
+    "~/",
+    "/srv/",
+    "x=",
+    "a:",
+    "t:",
+    "(",
+    "[",
+    "`",
+  ];
+  const fragments = [
+    "%25", "%2F", "%2f", "%5C", "%3F", "%3D", "%23", "%7C", "%20", "%2B", "%21", "%3E", "%EF%BB%BF", "%FF", "%C3%A9",
+    "~", "?", "!", ",", ".", ";", ":", "(", ")", "[", "]", "<", ">", "'", '"', "|", "-", "_", "/", "\\",
+    "a", "dir", "Users", "..", "file:", "docs",
+  ];
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    let token = prefixes[next(prefixes.length)];
+    const parts = 2 + next(7);
+    for (let k = 0; k < parts; k++) token += fragments[next(fragments.length)];
+    out.push(token);
+  }
+  return out;
+};
+
+const fuzzCheck = (count) => {
+  const { w, folder } = demoWorld();
+  const homes = helper.homesOf(w.home);
+  const diffs = [];
+  for (const x of fuzzTokens(count, folder, w.home)) {
+    const once = helper.wire({ items: [{ note: x }] }, homes).items[0].note;
+    const twice = helper.wire({ items: [{ note: once }] }, homes).items[0].note;
+    if (once !== twice) diffs.push(["wire twice", x, once, twice]);
+    const first = helper.scrubText(x, [folder], homes, { outside: false }, false);
+    const net = helper.wire({ items: [{ note: first }] }, homes).items[0].note;
+    if (first !== net) diffs.push(["wire of scrub", x, first, net]);
+  }
+  return diffs;
+};
+
+test("U12-65: wire is a fixed point on 5,000 deterministic mixed tokens", () => {
+  const diffs = fuzzCheck(5000);
+  assert.deepEqual(diffs.slice(0, 3), []);
+  assert.equal(diffs.length, 0);
+});
+
+perfTest("perf: U12-65: wire is a fixed point on 40,000 deterministic mixed tokens", () => {
+  const diffs = fuzzCheck(40000);
+  assert.deepEqual(diffs.slice(0, 3), []);
+  assert.equal(diffs.length, 0);
+});
+
+for (const [label, build, note, outside] of [
+  ["an encoded hash", (w, f) => "file://" + f + "/name%23file.txt", "name#file.txt", false],
+  ["an encoded question mark", (w, f) => "file://" + f + "/name%3Ffile.txt", "name?file.txt", false],
+  ["an encoded hash before a second start", (w, f) => "file://" + f + "/one%23a%7C/../two", "…/two", true],
+  ["an encoded question mark before a second start", (w, f) => "file://" + f + "/one%3Fa%7C/../two", "…/two", true],
+  // control: passes on parent
+  ["a real query", (w, f) => "file://" + f + "/a.md?x=/Users/y", "a.md", false],
+  // control: passes on parent
+  ["a real fragment", (w, f) => "file://" + f + "/a.md#/Users/y", "a.md", false],
+]) {
+  test("U12-66: file URL with " + label + " keeps the path", async () => {
+    const { item } = await rowFor((w, folder) => "note:" + build(w, folder));
+    assert.equal(item.note, note);
+    assert.equal(item.noteOutside, outside);
+  });
+}
