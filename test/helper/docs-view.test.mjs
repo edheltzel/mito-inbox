@@ -571,3 +571,92 @@ test("R8-05: changing a row in place is seen, and so is repairing it in place", 
   rows[0].p0 = cut;
   assert.ok(snapshotFrom(rows).data);
 });
+
+const museSnap = (muse) => ({
+  data: {
+    muse,
+    routes: [
+      {
+        tag: "m",
+        name: "M",
+        route: "r",
+        plans: [
+          { ...file("p1", "a.human.md"), twin: { ...file("t1", "a.md"), n: "N1" } },
+        ],
+        handoff: null,
+      },
+    ],
+  },
+});
+const openPlan = (render, props) => {
+  buttons(render({ view: "plans", ...props }))
+    .find((b) => text(b).includes("a"))
+    .props.onClick();
+  return () => render({ view: "plans", ...props });
+};
+const museButton = (tree) => buttons(tree).find((b) => text(b) === "Open in Muse");
+
+test("U16: Open in Muse calls the intent with the full file's id, number and token, once per number", async () => {
+  const calls = [];
+  const render = mount();
+  const props = {
+    snapshot: museSnap({ token: "TOKEN" }),
+    intent: async (...args) => {
+      calls.push(args);
+      return undefined;
+    },
+  };
+  const again = openPlan(render, props);
+  const button = museButton(again());
+  assert.ok(button && !button.props.disabled);
+  assert.match(text(again()), /write comments into the plan file/);
+  await button.props.onClick();
+  assert.deepEqual(calls, [["muse-open", { id: "t1", n: "N1", token: "TOKEN" }]]);
+  assert.equal(museButton(again()).props.disabled, true);
+  await museButton(again()).props.onClick();
+  assert.equal(calls.length, 1);
+  assert.ok(!text(again()).includes("TOKEN"));
+});
+
+test("U16: the button is disabled with the reason when Muse is missing, and with no token or intent", () => {
+  const render = mount();
+  const intent = async () => {};
+  const missing = openPlan(render, {
+    snapshot: museSnap({ reason: "Muse is not installed at /x" }),
+    intent,
+  });
+  assert.equal(museButton(missing()).props.disabled, true);
+  assert.match(text(missing()), /Muse is not installed at \/x/);
+  const none = mount();
+  const noIntent = openPlan(none, { snapshot: museSnap({ token: "T" }) });
+  assert.equal(museButton(noIntent()).props.disabled, true);
+});
+
+test("F2: with no muse in the snapshot there is no Open in Muse button and no wait note", () => {
+  const render = mount();
+  const again = openPlan(render, {
+    snapshot: museSnap(undefined),
+    intent: async () => {},
+  });
+  assert.equal(museButton(again()), undefined);
+  assert.ok(!/Muse/.test(text(again())));
+});
+
+test("F2: with muse in the snapshot but no token yet the button stays and says to wait", () => {
+  const render = mount();
+  const again = openPlan(render, { snapshot: museSnap({}), intent: async () => {} });
+  assert.equal(museButton(again()).props.disabled, true);
+  assert.match(text(again()), /not ready yet/);
+});
+
+test("U16: a failing intent shows a plain message and never throws", async () => {
+  const render = mount();
+  const again = openPlan(render, {
+    snapshot: museSnap({ token: "T" }),
+    intent: async () => {
+      throw new Error("boom");
+    },
+  });
+  await museButton(again()).props.onClick();
+  assert.match(text(again()), /Muse did not open/);
+});

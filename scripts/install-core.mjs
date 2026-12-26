@@ -231,7 +231,10 @@ export function install(
         port: preset.helper.port,
         hint: preset.helper.hint,
       };
-      for (const name of names) manifest.pulses.push(...preset.addons[name].pulses);
+      for (const name of names) {
+        manifest.pulses.push(...preset.addons[name].pulses);
+        Object.assign(manifest.intents, preset.addons[name].intents);
+      }
     }
   }
 

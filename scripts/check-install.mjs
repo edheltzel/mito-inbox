@@ -433,6 +433,13 @@ for (const set of ["todo", "docs", "todo,docs", "todo,docs,muse"]) {
     label + ": public pulses kept",
     JSON.stringify(m.pulses.slice(0, 3)) === JSON.stringify(publicPulses),
   );
+  expect(
+    label + ": the muse-open intent is installed only with muse, the public intents stay",
+    "muse-open" in m.intents === names.includes("muse") &&
+      ["hide", "reply", "compose"].every((k) => k in m.intents) &&
+      (!names.includes("muse") ||
+        m.intents["muse-open"].call.url === "http://127.0.0.1:48792/muse/open"),
+  );
   expect(label + ": the installed bundle names the add-ons", baked(dir) === set);
   expect(label + ": no add-on variable a user could override", !("ED_ADDONS" in m.vars));
   expect(label + ": show_failures on", m.state.show_failures === true);

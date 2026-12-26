@@ -5457,8 +5457,10 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
           },
           hooks,
           icon,
+          intent,
           select: (value) => docsSel.set(view, value),
           selection: docsSel.get(view),
+          spent: docsSel.spent,
           snapshot: docsSnapshot(cell.rows?.docs)
         } : null
       })),

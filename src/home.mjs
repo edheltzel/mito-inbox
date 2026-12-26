@@ -2099,8 +2099,10 @@ export default ({ h, hooks, icon, tokens }) =>
                   },
                   hooks,
                   icon,
+                  intent,
                   select: (value) => docsSel.set(view, value),
                   selection: docsSel.get(view),
+                  spent: docsSel.spent,
                   snapshot: docsSnapshot(cell.rows?.docs),
                 }
               : null,
