@@ -1,4 +1,10 @@
 export const DEFAULT_AGENT = "Mito";
+function addonsFrom(value) {
+  const text = String(value ?? "").trim();
+  if (!text || text === "public") return null;
+  if (text === "none") return [];
+  return text.split(",").filter((name) => /^[a-z]+$/.test(name));
+}
 export function configFrom(vars) {
   if (vars === undefined || vars === null)
     return {
@@ -6,6 +12,7 @@ export function configFrom(vars) {
       boardNotes: true,
       receipts: true,
       rules: true,
+      addons: null,
       provided: false,
     };
   const v = vars;
@@ -15,6 +22,7 @@ export function configFrom(vars) {
     boardNotes: on("BOARD_NOTES"),
     receipts: on("RECEIPTS"),
     rules: on("RULES"),
+    addons: addonsFrom(v.ED_ADDONS),
     provided: true,
   };
 }

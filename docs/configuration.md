@@ -43,4 +43,4 @@ The public build has no helper and runs nothing beyond the Inbox's own Git, sess
 - A plain install over an Ed install removes the helper file and writes the public manifest again.
 - `--ed` adds the variable `ED_ADDONS`, which lists the add-ons that install runs (`none` when empty). To change them, install again with the command above. The public manifest never has an `ED_` variable.
 - `npm run check` runs `scripts/check-public.mjs`, which fails if the public manifest has a `helper`, a `127.0.0.1` URL or an `ED_` variable, or if the public bundle contains `tuxedo`, `Muse` or the helper port.
-- Settings does not yet list the add-ons that are on. That needs view code in `src/home.mjs`; it can read `ED_ADDONS` from the variables.
+- Settings shows an **Add-ons** section only when `ED_ADDONS` is set and is not `public`: "Add-ons on: todo, docs" (or "none") and the command that changes them. A public install has no such line.

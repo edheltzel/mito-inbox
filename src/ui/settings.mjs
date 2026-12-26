@@ -113,6 +113,18 @@ export function settingsImpl(ctx) {
       }),
       "Show failed and stopped lanes under Updates",
     ),
+    cfg.addons &&
+      h(
+        "fieldset",
+        null,
+        h("legend", null, "Add-ons"),
+        h("p", null, "Add-ons on: " + (cfg.addons.join(", ") || "none")),
+        h(
+          "p",
+          null,
+          "Change them by installing again: node scripts/install.mjs --ed --with todo,docs,muse (the names you want).",
+        ),
+      ),
     h(
       "fieldset",
       null,

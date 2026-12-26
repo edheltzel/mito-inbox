@@ -1558,6 +1558,22 @@ const S = {
     const text = document.querySelector(".prefs")?.textContent || "";
     return { ok: /Variables: from Cells & Morphs/.test(text) && !/not provided/.test(text), detail: JSON.stringify({ text: text.slice(-160) }) };
   },
+  async C06() {
+    const seen = async (vars) => {
+      boot({ vars, lanes: [lane({ tabId: "AD", label: "Add-on run", checkout: "/r/App", phase: "running" })] });
+      await wait();
+      await click(".nav", "Settings");
+      return document.querySelector(".prefs")?.textContent || "";
+    };
+    const none = [undefined, {}, { ED_ADDONS: "" }, { ED_ADDONS: "public" }];
+    const quiet = [];
+    for (const v of none) quiet.push(!/Add-ons|install\.mjs/.test(await seen(v)));
+    const off = await seen({ ED_ADDONS: "none" });
+    const on = await seen({ ED_ADDONS: "todo,docs" });
+    const odd = await seen({ ED_ADDONS: "todo,<b>x</b>" });
+    const command = /node scripts\/install\.mjs --ed --with /;
+    return { ok: quiet.every(Boolean) && /Add-ons on: none/.test(off) && command.test(off) && /Add-ons on: todo, docs(?!,)/.test(on) && command.test(on) && !/<b>/.test(odd) && /Add-ons on: todo(?!,)/.test(odd), detail: JSON.stringify({ quiet, off: off.slice(-170), on: on.slice(-170), odd: odd.slice(-120) }) };
+  },
   async A11() {
     const nameOf = (el) => {
       const aria = el.getAttribute("aria-label");
