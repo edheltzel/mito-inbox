@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   accessSync,
@@ -24,7 +24,7 @@ import {
   resolve,
   sep,
 } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MAX_BYTES = 512 * 1024;
 const MAX_IDS = 2000;
@@ -34,6 +34,8 @@ const NOTE_TTL = 10 * 60 * 1000;
 const OUTSIDE = "Plans folder is outside the project";
 const real = realpathSync.native;
 
+const museHelperFile = fileURLToPath(import.meta.url);
+const LIFELINE = "--muse-lifeline";
 const MUSE_TIMEOUT = "1800";
 const MUSE_MAX_RUNNING = 3;
 const MUSE_MAX_NUMBERS = 4000;
@@ -728,16 +730,38 @@ export function createDocs({
     if (!twin.path && !twin.st) return null;
     return checked.path;
   };
+  const identity = (path) => {
+    try {
+      const st = statSync(path);
+      return real(path) + "\0" + st.dev + "\0" + st.ino;
+    } catch {
+      return null;
+    }
+  };
+  const museStop = (rec) => {
+    rec.child.stdin?.destroy();
+    rec.child.kill("SIGTERM");
+  };
   const museStart = (path) => {
     const child = execFile(
-      muse.bun,
-      [muse.script, "open", path, "--json", "--print-url", "--timeout", MUSE_TIMEOUT],
-      { maxBuffer: 1024 * 1024, killSignal: "SIGKILL" },
+      process.execPath,
+      [
+        museHelperFile,
+        LIFELINE,
+        muse.bun,
+        muse.script,
+        "open",
+        path,
+        "--json",
+        "--print-url",
+        "--timeout",
+        MUSE_TIMEOUT,
+      ],
+      { maxBuffer: 1024 * 1024, killSignal: "SIGKILL", detached: true },
       () => {
         if (running.get(path) === rec) running.delete(path);
       },
     );
-    child.stdin?.end();
     const rec = { child, url: null, ready: null };
     rec.ready = new Promise((resolve) => {
       let seen = "";
@@ -746,7 +770,7 @@ export function createDocs({
         clearTimeout(timer);
         rec.url ??= url;
         if (!url) {
-          child.kill("SIGKILL");
+          museStop(rec);
           if (running.get(path) === rec) running.delete(path);
         }
         resolve(url);
@@ -776,8 +800,18 @@ export function createDocs({
       if (running.size >= MUSE_MAX_RUNNING) return { status: 429 };
       rec = museStart(path);
     }
+    const before = already ? null : identity(path);
     const url = await rec.ready;
-    return url ? { status: 200, url, already } : { status: 502 };
+    if (!url) return { status: 502 };
+    if (!already) {
+      const now = museTarget(entry);
+      if (!before || now !== path || identity(path) !== before) {
+        museStop(rec);
+        if (running.get(path) === rec) running.delete(path);
+        return { status: 409 };
+      }
+    }
+    return { status: 200, url, already };
   };
 
   let snapFlight = null;
@@ -910,7 +944,7 @@ export function createDocs({
     },
 
     stopMuse() {
-      for (const rec of running.values()) rec.child.kill("SIGKILL");
+      for (const rec of running.values()) museStop(rec);
       running.clear();
     },
 
@@ -971,7 +1005,29 @@ export function crossSite(req) {
 const isMain =
   process.argv[1] && import.meta.url === pathToFileURL(real(process.argv[1])).href;
 
-if (isMain) {
+if (isMain && process.argv[2] === LIFELINE) {
+  const [bin, ...args] = process.argv.slice(3);
+  const kill = () => {
+    child.kill("SIGKILL");
+    try {
+      process.kill(-process.pid, "SIGKILL");
+    } catch {}
+    process.exit(1);
+  };
+  const child = spawn(bin, args, { stdio: ["ignore", "inherit", "inherit"] });
+  child.once("error", kill);
+  child.once("exit", (code) => process.exit(code ?? 1));
+  process.once("SIGTERM", kill);
+  process.once("SIGHUP", kill);
+  process.stdin.once("end", kill);
+  process.stdin.once("close", kill);
+  process.stdin.once("error", kill);
+  process.stdin.resume();
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid !== parent) kill();
+  }, 500);
+} else if (isMain) {
   const names = process.argv.slice(2);
   if (names.length === 0) process.exit(0);
 
@@ -986,6 +1042,7 @@ if (isMain) {
     process.exit(0);
   };
   process.on("SIGTERM", stop);
+  process.on("SIGHUP", stop);
   process.on("SIGINT", stop);
   process.on("exit", () => docs?.stopMuse());
   const parent = Number(process.env.EMPRYO_PARENT_PID);

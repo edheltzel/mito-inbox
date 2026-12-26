@@ -580,7 +580,9 @@ const museSnap = (muse) => ({
         tag: "m",
         name: "M",
         route: "r",
-        plans: [{ ...file("p1", "a.human.md"), twin: { ...file("t1", "a.md"), n: "N1" } }],
+        plans: [
+          { ...file("p1", "a.human.md"), twin: { ...file("t1", "a.md"), n: "N1" } },
+        ],
         handoff: null,
       },
     ],
@@ -628,6 +630,23 @@ test("U16: the button is disabled with the reason when Muse is missing, and with
   const none = mount();
   const noIntent = openPlan(none, { snapshot: museSnap({ token: "T" }) });
   assert.equal(museButton(noIntent()).props.disabled, true);
+});
+
+test("F2: with no muse in the snapshot there is no Open in Muse button and no wait note", () => {
+  const render = mount();
+  const again = openPlan(render, {
+    snapshot: museSnap(undefined),
+    intent: async () => {},
+  });
+  assert.equal(museButton(again()), undefined);
+  assert.ok(!/Muse/.test(text(again())));
+});
+
+test("F2: with muse in the snapshot but no token yet the button stays and says to wait", () => {
+  const render = mount();
+  const again = openPlan(render, { snapshot: museSnap({}), intent: async () => {} });
+  assert.equal(museButton(again()).props.disabled, true);
+  assert.match(text(again()), /not ready yet/);
 });
 
 test("U16: a failing intent shows a plain message and never throws", async () => {

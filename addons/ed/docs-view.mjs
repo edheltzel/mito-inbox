@@ -445,7 +445,7 @@ export function DocsPanel({
     const shown = full ? item.twin : item;
     const body = bodyOf(shown);
     const muse = snapshot && snapshot.data && snapshot.data.muse;
-    const target = item.twin;
+    const target = muse ? item.twin : null;
     const museOff =
       !muse || !muse.token || !target || !target.n || typeof intent !== "function";
     const museSpent = !!target && sent.n === target.n;

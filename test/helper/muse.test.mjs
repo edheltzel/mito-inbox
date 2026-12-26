@@ -42,7 +42,9 @@ const crypto = require("node:crypto");
 fs.appendFileSync(path.join(__dirname, "muse.log"), JSON.stringify({ pid: process.pid, argv: process.argv.slice(2) }) + "\n");
 const mode = fs.existsSync(path.join(__dirname, "muse-mode")) ? fs.readFileSync(path.join(__dirname, "muse-mode"), "utf8") : "";
 if (mode === "exit") process.exit(1);
-if (mode !== "silent") process.stderr.write("http://127.0.0.1:" + (20000 + (process.pid % 20000)) + "/review/" + crypto.randomUUID() + "\n");
+const url = "http://127.0.0.1:" + (20000 + (process.pid % 20000)) + "/review/" + crypto.randomUUID() + "\n";
+if (mode === "slow") setTimeout(() => process.stderr.write(url), 600);
+else if (mode !== "silent") process.stderr.write(url);
 setInterval(() => {}, 1000);
 `;
 
@@ -545,4 +547,80 @@ test("the token never reaches a log line", async () => {
   await open(port, "bad", { id: "x" });
   child.kill();
   assert.ok(!out.includes(s.token));
+});
+
+const gone = (pid) =>
+  wait(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  }, 2000);
+
+test("F1: a helper killed with SIGKILL leaves no review running", async () => {
+  const w = world();
+  const { port, child } = await boot(w);
+  const s = await snap(port);
+  const r = await open(port, s.token, { id: s.twin("a").id, n: s.twin("a").n });
+  assert.equal(r.status, 200);
+  const pid = w.calls()[0].pid;
+  const closed = new Promise((done) => child.once("close", done));
+  child.kill("SIGKILL");
+  await closed;
+  assert.ok(await gone(pid), "the review outlived the helper");
+});
+
+test("F1: a helper that gets SIGHUP stops its reviews", async () => {
+  const w = world();
+  const { port, child } = await boot(w);
+  const s = await snap(port);
+  const r = await open(port, s.token, { id: s.twin("a").id, n: s.twin("a").n });
+  assert.equal(r.status, 200);
+  const pid = w.calls()[0].pid;
+  child.kill("SIGHUP");
+  assert.ok(await gone(pid), "the review outlived SIGHUP");
+});
+
+test("F3: a plans folder swapped for a symlink while Muse starts is refused and the review is killed", async () => {
+  const w = world();
+  writeFileSync(join(w.bin, "muse-mode"), "slow");
+  const { port, child } = await boot(w);
+  try {
+    const s = await snap(port);
+    const outside = join(w.root, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "a.md"), "evil\n");
+    writeFileSync(join(outside, "a.human.md"), "evil\n");
+    const pending = open(port, s.token, { id: s.twin("a").id, n: s.twin("a").n });
+    assert.ok(await wait(() => w.calls().length === 1));
+    const plans = join(w.repo, "docs", "plans");
+    renameSync(plans, join(w.repo, "docs", "plans-real"));
+    symlinkSync(outside, plans);
+    const r = await pending;
+    assert.ok([403, 409].includes(r.status), "got " + r.status);
+    assert.ok(await gone(w.calls()[0].pid));
+  } finally {
+    child.kill();
+  }
+});
+
+test("F3: a plan file replaced by another file while Muse starts is refused", async () => {
+  const w = world();
+  writeFileSync(join(w.bin, "muse-mode"), "slow");
+  const { port, child } = await boot(w);
+  try {
+    const s = await snap(port);
+    const pending = open(port, s.token, { id: s.twin("a").id, n: s.twin("a").n });
+    assert.ok(await wait(() => w.calls().length === 1));
+    const plan = join(w.repo, "docs", "plans", "a.md");
+    writeFileSync(plan + ".new", "other\n");
+    renameSync(plan + ".new", plan);
+    const r = await pending;
+    assert.ok([403, 409].includes(r.status), "got " + r.status);
+    assert.ok(await gone(w.calls()[0].pid));
+  } finally {
+    child.kill();
+  }
 });
