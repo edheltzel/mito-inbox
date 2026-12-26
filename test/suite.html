@@ -44,7 +44,7 @@ function App() {
 const base = { fold: ["earlier", "t:Snoozed", "t:Muted", "t:Done"], seen: [] };
 function boot(d, s = {}, opts = {}) {
   vars = d.vars === undefined ? { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" } : d.vars;
-  data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: { tabId: "lead", enabled: true }, boardError: !!d.boardError, sessions: d.sessions || [] };
+  data = { lanes: { lanes: d.lanes || [], projects: d.projects || [], closed: d.closed || [] }, board: { cards: d.cards || [] }, status: d.status || { tabId: "lead", enabled: true }, boardError: !!d.boardError, sessions: d.sessions || [] };
   state = { ...base, ...s };
   hot = { data: { atlas: { query: "", types: [], places: [], states: [], sort: "urgency", quick: "all", ...opts } } };
   render(null, document.getElementById("app"));
@@ -1701,7 +1701,7 @@ const S = {
       ] });
       await wait();
       await click(".navBtn");
-      const buttons = [...document.querySelectorAll(".navSheet button")].filter((b) => b.getClientRects().length);
+      const buttons = [...document.querySelectorAll(".navSheet button:not(.navItemRow button), .navSheet .navItemRow")].filter((b) => b.getClientRects().length);
       const lefts = buttons.map((b) => Math.round(b.getBoundingClientRect().left));
       const rights = buttons.map((b) => Math.round(b.getBoundingClientRect().right));
       const counts = [...document.querySelectorAll(".navSheet button .count")].map((c) => Math.round(c.getBoundingClientRect().right));
@@ -3058,6 +3058,328 @@ const S = {
     const target = (opened[0] || "").replace(/^extension:/, "");
     const page = (manifest.extensions || []).find((e) => e.id === target);
     return { ok: opened.length === 1 && opened[0] === "extension:inbox-page" && action.label === "Open Inbox" && !("act" in action) && page?.target === "workspace.tab", detail: JSON.stringify({ opened, page: page?.target }) };
+  },
+  async U21A() {
+    boot({ lanes: [lane({ tabId: "U1", label: "Work", checkout: "/r/App", phase: "running" })] });
+    await wait(200);
+    const foot = document.querySelector(".layout > nav .footNav");
+    const items = [...(foot?.querySelectorAll("button") || [])].map((b) => b.textContent.trim());
+    const main = [...(foot?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === "Status check");
+    const settings = [...(foot?.querySelectorAll("button") || [])].find((b) => b.textContent.trim() === "Settings");
+    const decisions = [...(foot?.querySelectorAll("button") || [])].find((b) => b.textContent.trim().startsWith("Decisions"));
+    const more = foot?.querySelector('button[aria-haspopup="menu"]');
+    const health = document.querySelector(".layout > nav .health");
+    const above = (a, b) => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const sameHeight = !!main && !!settings && Math.round(main.getBoundingClientRect().height) === Math.round(settings.getBoundingClientRect().height);
+    const ok = items.indexOf("Status check") === 0 && above(main, decisions) && above(decisions, settings) && above(main, health) && /status check/i.test(main.getAttribute("aria-label") || "") && !main.hasAttribute("title") && !!more && !more.hasAttribute("title") && more.getAttribute("aria-label") === "Regroup a project" && more.getAttribute("aria-expanded") === "false" && !!main.querySelector("[data-icon]") && sameHeight && main.tabIndex >= 0 && more.tabIndex >= 0;
+    return { ok, detail: JSON.stringify({ items, sameHeight, title: main?.getAttribute("aria-label"), more: more?.outerHTML.slice(0, 120) }) };
+  },
+  async U21B() {
+    boot({ lanes: [lane({ tabId: "U1", label: "Work", checkout: "/r/App", phase: "running" })] });
+    await wait(200);
+    window.__intents = [];
+    await click(".layout > nav .footNav .nav", "Status check");
+    const sent = window.__intents;
+    return { ok: sent.length === 1 && JSON.stringify(sent[0]) === JSON.stringify({ name: "status", text: "Status check" }), detail: JSON.stringify(sent) };
+  },
+  async U21C() {
+    const projects = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet"];
+    const lanes = projects.map((p, i) => lane({ tabId: "P" + i, label: p + " work", checkout: "/r/" + p, phase: "running", lastActivityAt: now - i * m }));
+    const rowsOf = () => [...document.querySelectorAll(".statusMenu button")].map((b) => b.textContent.trim());
+    const labelsOf = () => [...document.querySelectorAll(".statusMenu .menuLabel")].map((n) => n.textContent.trim());
+    boot({ lanes });
+    await wait(200);
+    await click(".layout > nav .footNav button[aria-haspopup=menu]");
+    const none = { rows: rowsOf(), labels: labelsOf() };
+    await click(".layout > nav .footNav button[aria-haspopup=menu]");
+    boot({ lanes }, {}, { places: ["/r/Charlie"] });
+    await wait(200);
+    await click(".layout > nav .footNav button[aria-haspopup=menu]");
+    const ctx = { rows: rowsOf(), labels: labelsOf() };
+    const firstRow = document.querySelector(".statusMenu button");
+    const fb = firstRow.getBoundingClientRect();
+    const hit = document.elementFromPoint(fb.left + fb.width / 2, fb.top + fb.height / 2);
+    const shown = !!hit && firstRow.contains(hit) && fb.width > 100 && fb.left >= 0 && fb.top >= 0 && fb.right <= window.innerWidth && fb.bottom <= window.innerHeight;
+    window.__intents = [];
+    await click(".statusMenu button", "Regroup Charlie");
+    const first = window.__intents.slice();
+    const closed = !document.querySelector(".statusMenu");
+    boot({ lanes });
+    await wait(200);
+    await click(".layout > nav .footNav button[aria-haspopup=menu]");
+    window.__intents = [];
+    await click(".statusMenu button", "Status check · all projects");
+    const second = window.__intents.slice();
+    const ok = none.rows[0] === "Status check · all projects" && none.rows.length === 9 && none.rows.slice(1).every((r) => r.startsWith("Regroup ")) && !none.rows.includes("Regroup all") && none.labels.join() === "Regroup a project" && ctx.rows[0] === "Status check · all projects" && ctx.rows[1] === "Regroup Charlie" && ctx.rows.length === 9 && ctx.rows.filter((r) => r === "Regroup Charlie").length === 1 && ctx.labels.join() === "This project,Other projects" && JSON.stringify(first) === JSON.stringify([{ name: "status", text: "Regroup Charlie" }]) && closed && JSON.stringify(second) === JSON.stringify([{ name: "status", text: "Status check" }]) && shown;
+    return { ok, detail: JSON.stringify({ none, ctx, first, second, closed, shown }) };
+  },
+  async U21D() {
+    const one = [lane({ tabId: "U1", label: "Work", checkout: "/r/App", phase: "running" })];
+    boot({ lanes: one, status: { tabId: "lead" } });
+    await wait(200);
+    const off = { status: !!byText(".layout > nav button", "Status check"), more: !!document.querySelector('.layout > nav button[aria-haspopup="menu"]'), settings: !!byText(".layout > nav button", "Settings") };
+    boot({ lanes: one, vars: {} });
+    await wait(200);
+    const nativeOn = !!byText(".layout > nav button", "Status check");
+    return { ok: !off.status && !off.more && off.settings && nativeOn, detail: JSON.stringify({ off, nativeOn }) };
+  },
+  async U21E() {
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "K" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    boot({ lanes });
+    await wait(200);
+    const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+    more.focus();
+    more.click();
+    await wait();
+    const items = () => [...document.querySelectorAll(".statusMenu button")];
+    const key = async (k) => { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await wait(); };
+    const at = () => items().indexOf(document.activeElement);
+    const start = at();
+    const expanded = more.getAttribute("aria-expanded");
+    await key("ArrowDown");
+    const down = at();
+    await key("ArrowUp");
+    const up = at();
+    await key("ArrowUp");
+    const wrap = at() === items().length - 1;
+    await key("ArrowDown");
+    const wrapDown = at();
+    await key("Escape");
+    const closed = !document.querySelector(".statusMenu");
+    const back = document.activeElement === more && more.getAttribute("aria-expanded") === "false";
+    return { ok: start === 0 && expanded === "true" && down === 1 && up === 0 && wrap && wrapDown === 0 && closed && back, detail: JSON.stringify({ start, expanded, down, up, wrap, wrapDown, closed, back }) };
+  },
+  async U21F() {
+    const app = document.getElementById("app");
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "N" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    try {
+      app.style.width = "500px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const sheet = document.querySelector(".navSheet");
+      const main = byText(".navSheet .footNav button", "Status check");
+      const more = sheet?.querySelector('.footNav button[aria-haspopup="menu"]');
+      more?.click();
+      await wait();
+      const menu = document.querySelector(".statusMenu");
+      const box = menu?.getBoundingClientRect();
+      const inside = !!box && box.top >= 0 && box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight && box.height > 0;
+      const clipped = !!menu?.closest("nav");
+      const row = menu?.querySelector("button");
+      const rb = row?.getBoundingClientRect();
+      const hit = rb && document.elementFromPoint(rb.left + rb.width / 2, rb.top + rb.height / 2);
+      const shown = !!hit && row.contains(hit) && rb.width > 100;
+      window.__intents = [];
+      await click(".statusMenu button", "Regroup Bravo");
+      const sent = window.__intents.slice();
+      const menuGone = !document.querySelector(".statusMenu");
+      await click(".navBtn");
+      window.__intents = [];
+      await click(".navSheet .footNav button", "Status check");
+      const direct = window.__intents.slice();
+      return { ok: !!main && !!more && inside && shown && !clipped && JSON.stringify(sent) === JSON.stringify([{ name: "status", text: "Regroup Bravo" }]) && menuGone && JSON.stringify(direct) === JSON.stringify([{ name: "status", text: "Status check" }]), detail: JSON.stringify({ main: !!main, more: !!more, inside, shown, clipped, sent, menuGone, direct, box: box && [box.left, box.top, box.right, box.bottom] }) };
+    } finally {
+      app.style.width = "";
+    }
+  },
+  async U21H() {
+    const app = document.getElementById("app");
+    const names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"];
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = names.map((p, i) => lane({ tabId: "H" + i, label: p + " run", checkout: "/r/" + p, phase: "running", lastActivityAt: now - i * m }));
+    try {
+      app.style.width = "345px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const sheet = document.querySelector(".navSheet");
+      const list = sheet.querySelector(".projectList");
+      const last = [...list.querySelectorAll("button")].filter((b) => b.getClientRects().length).at(-1);
+      const solo = list.scrollHeight <= list.clientHeight + 1;
+      sheet.scrollTop = sheet.scrollHeight;
+      await wait();
+      const lb = last.getBoundingClientRect();
+      const hit = document.elementFromPoint(lb.left + lb.width / 2, lb.top + lb.height / 2);
+      const clear = !!hit && last.contains(hit);
+      const foot = sheet.querySelector(".footNav").getBoundingClientRect();
+      return { ok: solo && clear && lb.bottom <= foot.top + 1, detail: JSON.stringify({ solo, clear, last: last.textContent.trim().slice(0, 12), lastBottom: Math.round(lb.bottom), footTop: Math.round(foot.top), list: [list.scrollHeight, list.clientHeight], sheet: [sheet.scrollHeight, sheet.clientHeight] }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21J() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "R" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    const open = () => !!document.querySelector(".statusMenu");
+    const win = window, Real = win.ResizeObserver, made = [];
+    win.ResizeObserver = class extends Real {
+      constructor(cb) { super(cb); this.cb = cb; made.push(this); }
+    };
+    const fire = async () => { made.forEach((o) => o.cb([], o)); await wait(150); };
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.click();
+      await wait(400);
+      const stays = open();
+      app.style.width = "1100px";
+      await wait(400);
+      await fire();
+      const staysWhileVisible = open();
+      app.style.width = "345px";
+      await wait(400);
+      await fire();
+      const goneRail = !open();
+      const focusRail = document.activeElement !== document.body;
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]').click();
+      await wait(400);
+      const sheetOpen = open();
+      app.style.width = "1200px";
+      await wait(400);
+      await fire();
+      const goneSheet = !open();
+      return { ok: stays && staysWhileVisible && goneRail && focusRail && sheetOpen && goneSheet, detail: JSON.stringify({ stays, staysWhileVisible, goneRail, focusRail, sheetOpen, goneSheet }) };
+    } finally {
+      app.style.width = "";
+      win.ResizeObserver = Real;
+      style.remove();
+    }
+  },
+  async U21K() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "F" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    const where = () => { const a = document.activeElement; return a === document.body ? "BODY" : a.className + ":" + (a.getAttribute("aria-label") || a.textContent.trim().slice(0, 14)); };
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.click();
+      await wait(300);
+      document.activeElement.click();
+      await wait(300);
+      const afterFirst = where();
+      const firstOk = document.activeElement === more;
+      more.click();
+      await wait(300);
+      [...document.querySelectorAll(".statusMenu button")].at(-1).focus();
+      document.activeElement.click();
+      await wait(300);
+      const afterRegroup = where();
+      const regroupOk = document.activeElement === more;
+      const main = document.querySelector(".layout > nav .footNav .navItemRow .nav");
+      main.focus();
+      main.click();
+      await wait(300);
+      const mainOk = document.activeElement === main;
+      app.style.width = "500px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const toggle = document.querySelector(".navBtn");
+      document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]').click();
+      await wait(300);
+      document.activeElement.click();
+      await wait(300);
+      const sheetMenuOk = document.activeElement === toggle && !document.querySelector(".navSheet");
+      const afterSheetMenu = where();
+      await click(".navBtn");
+      const sheetMain = document.querySelector(".navSheet .footNav .navItemRow .nav");
+      sheetMain.focus();
+      sheetMain.click();
+      await wait(300);
+      const sheetMainOk = document.activeElement === toggle;
+      const afterSheetMain = where();
+      return { ok: firstOk && regroupOk && mainOk && sheetMenuOk && sheetMainOk, detail: JSON.stringify({ afterFirst, afterRegroup, mainOk, afterSheetMenu, afterSheetMain }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21L() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo", "Charlie"].map((p, i) => lane({ tabId: "L" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    try {
+      app.style.width = "1200px";
+      boot({ lanes });
+      await wait(250);
+      const more = document.querySelector('.layout > nav .footNav button[aria-haspopup="menu"]');
+      more.focus();
+      more.click();
+      await wait(300);
+      const items = () => [...document.querySelectorAll(".statusMenu button")];
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      await wait();
+      const before = items().indexOf(document.activeElement);
+      const topBefore = document.querySelector(".statusMenu").getBoundingClientRect().top;
+      const row = more.closest(".navItemRow");
+      row.style.position = "relative";
+      row.style.top = "-30px";
+      window.dispatchEvent(new Event("resize"));
+      await wait(300);
+      const menu = document.querySelector(".statusMenu");
+      const after = items().indexOf(document.activeElement);
+      const moved = !!menu && Math.round(menu.getBoundingClientRect().top) !== Math.round(topBefore);
+      window.__intents = [];
+      document.activeElement.click();
+      await wait(200);
+      const text = window.__intents.map((i) => i.text);
+      return { ok: before === 1 && after === 1 && moved && text.length === 1 && text[0].startsWith("Regroup "), detail: JSON.stringify({ before, after, moved, text }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21M() {
+    const app = document.getElementById("app");
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const lanes = ["Alpha", "Bravo"].map((p, i) => lane({ tabId: "T" + i, label: p, checkout: "/r/" + p, phase: "running" }));
+    try {
+      app.style.width = "345px";
+      boot({ lanes });
+      await wait(250);
+      await click(".navBtn");
+      const more = document.querySelector('.navSheet .footNav button[aria-haspopup="menu"]');
+      const main = document.querySelector(".navSheet .footNav .navItemRow .nav");
+      more.focus();
+      await wait(100);
+      const closedTip = getComputedStyle(more, "::after").content + getComputedStyle(more, "::after").display;
+      more.click();
+      await wait(300);
+      more.focus();
+      await wait(100);
+      const expanded = more.getAttribute("aria-expanded") === "true";
+      const openMore = getComputedStyle(more, "::after").display;
+      const openMain = getComputedStyle(main, "::after").display;
+      return { ok: /Regroup a project.*(?<!none)$/.test(closedTip) && expanded && openMore === "none" && openMain === "none", detail: JSON.stringify({ closedTip, expanded, openMore, openMain }) };
+    } finally {
+      app.style.width = "";
+      style.remove();
+    }
+  },
+  async U21G() {
+    const intent = manifest.intents?.status;
+    return { ok: JSON.stringify(intent) === JSON.stringify({ mito: { prompt: "{{text}}" } }) && !("label" in (intent?.mito || {})), detail: JSON.stringify(intent) };
   },
 };
 (async () => {

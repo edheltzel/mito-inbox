@@ -7,6 +7,7 @@ export function keysImpl(ctx, e) {
     back,
     clearPicks,
     closePopover,
+    closeStatus,
     compose,
     convos,
     folder,
@@ -24,6 +25,7 @@ export function keysImpl(ctx, e) {
     search,
     selected,
     setOptions,
+    statusAt,
     threadFor,
     togglePick,
     trigger,
@@ -40,6 +42,19 @@ export function keysImpl(ctx, e) {
     return;
   const root = panel.current,
     typing = e.target.matches("input:not([type=radio]),textarea,select");
+  if (statusAt && !mod) {
+    if (["j", "k", "arrowdown", "arrowup"].includes(key)) {
+      const items = [...root.querySelectorAll(".statusMenu button")];
+      const at = items.indexOf(e.target);
+      const down = ["j", "arrowdown"].includes(key);
+      const next = at < 0 ? (down ? 0 : items.length - 1) : at + (down ? 1 : -1);
+      items[(next + items.length) % items.length]?.focus();
+    } else if (key !== "escape") return;
+    else closeStatus();
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   if (popup === "nav" && !typing && !mod) {
     if (["j", "k", "arrowdown", "arrowup"].includes(key)) {
       const items = [...root.querySelectorAll(".navSheet button")];

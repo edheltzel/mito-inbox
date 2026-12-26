@@ -138,6 +138,11 @@
       "mito": {
         "prompt": "New message for {{var:AGENT_NAME}}: {{answer}}\n{{rule}}\n{{receiptLine}}"
       }
+    },
+    "status": {
+      "mito": {
+        "prompt": "{{text}}"
+      }
     }
   },
   "pulses": [
