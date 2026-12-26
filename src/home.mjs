@@ -50,7 +50,7 @@ import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
-import { pruneFold } from "./grouping.mjs";
+import { migrateFold } from "./grouping.mjs";
 import { groupKeysImpl } from "./ui/grouping.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
@@ -1926,8 +1926,8 @@ export default ({ h, hooks, icon, tokens }) =>
             picked: todoPicked,
             popup,
             setPicked: setTodoPicked,
-            toggleFold: (key, live) => {
-              const list = pruneFold(cell.state.fold || [], "todos", live);
+            toggleFold: (key, groups) => {
+              const list = migrateFold(cell.state.fold || [], "todos", groups);
               setState({
                 set: {
                   fold: list.includes(key)

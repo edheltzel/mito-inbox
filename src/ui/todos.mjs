@@ -1,4 +1,4 @@
-import { groupView, liveKeys, stateCounts } from "../grouping.mjs";
+import { groupView, stateCounts } from "../grouping.mjs";
 import { todoGroups, todoLabel } from "../todos.mjs";
 import { groupFilterImpl, groupTreeImpl } from "./grouping.mjs";
 
@@ -24,7 +24,8 @@ export function todosImpl(ctx) {
   } = ctx();
   const groups = todoGroups(lanes);
   const view = groupView(groups, picked);
-  const live = liveKeys("todos", groups);
+  const complete = Array.isArray(lanes) && !error;
+  const everyGroup = complete ? todoGroups(lanes, { empty: true }) : null;
   const row = (t, l) =>
     h(
       "li",
@@ -88,7 +89,7 @@ export function todosImpl(ctx) {
       icon,
       renderRow: row,
       scope: "todos",
-      toggleFold: (key) => toggleFold(key, live),
+      toggleFold: (key) => toggleFold(key, everyGroup),
       view,
     })),
   );

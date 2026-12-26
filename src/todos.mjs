@@ -11,13 +11,13 @@ export function todoState(state) {
 
 export const todoLabel = (state) => STATE_LABEL[todoState(state)];
 
-export function todoGroups(lanes) {
+export function todoGroups(lanes, { empty = false } = {}) {
   const projects = new Map();
   for (const lane of Array.isArray(lanes) ? lanes : []) {
     const tasks = (lane.todos || []).filter(
       (t) => typeof t?.text === "string" && t.text.trim(),
     );
-    if (!tasks.length) continue;
+    if (!tasks.length && !empty) continue;
     const key = root(lane.checkout);
     if (!projects.has(key)) projects.set(key, { key, title: name(key), lanes: [] });
     projects.get(key).lanes.push({

@@ -9,19 +9,32 @@ export const DEFAULT_STATES = ["todo", "doing", "blocked"];
 
 export const foldKey = (scope, ...parts) => scope + ":" + JSON.stringify(parts);
 
-export function liveKeys(scope, projects) {
-  const keys = new Set();
+export function migrateFold(folded, scope, projects) {
+  if (!projects) return folded;
+  const live = new Set();
+  const legacy = new Map();
+  const add = (key, ...parts) => {
+    live.add(key);
+    const old = scope + ":" + parts.join(":");
+    legacy.set(old, legacy.has(old) ? null : key);
+  };
   for (const p of projects) {
-    keys.add(foldKey(scope, "project", p.key));
-    for (const l of p.lanes)
-      for (const level of ["lane", "done", "shown"])
-        keys.add(foldKey(scope, level, p.key, l.id));
+    add(foldKey(scope, "project", p.key), p.key);
+    for (const l of p.lanes) {
+      add(foldKey(scope, "lane", p.key, l.id), p.key, l.id);
+      for (const level of ["done", "shown"])
+        add(foldKey(scope, level, p.key, l.id), p.key, l.id, level);
+    }
   }
-  return keys;
+  const out = [];
+  for (const k of folded) {
+    if (!k.startsWith(scope + ":")) out.push(k);
+    else if (k.startsWith(scope + ":[")) {
+      if (live.has(k)) out.push(k);
+    } else if (legacy.get(k)) out.push(legacy.get(k));
+  }
+  return [...new Set(out)];
 }
-
-export const pruneFold = (folded, scope, live) =>
-  folded.filter((k) => !k.startsWith(scope + ":[") || live.has(k));
 
 export const isOpen = (folded, key, defaultOpen) =>
   folded.includes(key) ? !defaultOpen : defaultOpen;

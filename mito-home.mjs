@@ -3120,17 +3120,32 @@ var STATE_LABEL = {
 };
 var DEFAULT_STATES = ["todo", "doing", "blocked"];
 var foldKey = (scope, ...parts) => scope + ":" + JSON.stringify(parts);
-function liveKeys(scope, projects) {
-  const keys = /* @__PURE__ */ new Set();
+function migrateFold(folded, scope, projects) {
+  if (!projects) return folded;
+  const live = /* @__PURE__ */ new Set();
+  const legacy = /* @__PURE__ */ new Map();
+  const add = (key, ...parts) => {
+    live.add(key);
+    const old = scope + ":" + parts.join(":");
+    legacy.set(old, legacy.has(old) ? null : key);
+  };
   for (const p of projects) {
-    keys.add(foldKey(scope, "project", p.key));
-    for (const l of p.lanes)
-      for (const level of ["lane", "done", "shown"])
-        keys.add(foldKey(scope, level, p.key, l.id));
+    add(foldKey(scope, "project", p.key), p.key);
+    for (const l of p.lanes) {
+      add(foldKey(scope, "lane", p.key, l.id), p.key, l.id);
+      for (const level of ["done", "shown"])
+        add(foldKey(scope, level, p.key, l.id), p.key, l.id, level);
+    }
   }
-  return keys;
+  const out = [];
+  for (const k of folded) {
+    if (!k.startsWith(scope + ":")) out.push(k);
+    else if (k.startsWith(scope + ":[")) {
+      if (live.has(k)) out.push(k);
+    } else if (legacy.get(k)) out.push(legacy.get(k));
+  }
+  return [...new Set(out)];
 }
-var pruneFold = (folded, scope, live) => folded.filter((k) => !k.startsWith(scope + ":[") || live.has(k));
 var isOpen = (folded, key, defaultOpen) => folded.includes(key) ? !defaultOpen : defaultOpen;
 function stateCounts(projects) {
   const counts = Object.fromEntries(STATES.map((s) => [s, 0]));
@@ -3320,13 +3335,13 @@ function todoState(state) {
   return ORDER.includes(key) ? key : "todo";
 }
 var todoLabel = (state) => STATE_LABEL[todoState(state)];
-function todoGroups(lanes) {
+function todoGroups(lanes, { empty = false } = {}) {
   const projects = /* @__PURE__ */ new Map();
   for (const lane of Array.isArray(lanes) ? lanes : []) {
     const tasks = (lane.todos || []).filter(
       (t) => typeof t?.text === "string" && t.text.trim()
     );
-    if (!tasks.length) continue;
+    if (!tasks.length && !empty) continue;
     const key = root(lane.checkout);
     if (!projects.has(key)) projects.set(key, { key, title: name(key), lanes: [] });
     projects.get(key).lanes.push({
@@ -3361,7 +3376,8 @@ function todosImpl(ctx) {
   } = ctx();
   const groups = todoGroups(lanes);
   const view = groupView(groups, picked);
-  const live = liveKeys("todos", groups);
+  const complete = Array.isArray(lanes) && !error;
+  const everyGroup = complete ? todoGroups(lanes, { empty: true }) : null;
   const row = (t, l) => h(
     "li",
     { key: t.i, className: "todoRow s-" + t.state },
@@ -3416,7 +3432,7 @@ function todosImpl(ctx) {
       icon,
       renderRow: row,
       scope: "todos",
-      toggleFold: (key) => toggleFold(key, live),
+      toggleFold: (key) => toggleFold(key, everyGroup),
       view
     }))
   );
@@ -5158,8 +5174,8 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
         picked: todoPicked,
         popup,
         setPicked: setTodoPicked,
-        toggleFold: (key, live2) => {
-          const list2 = pruneFold(cell.state.fold || [], "todos", live2);
+        toggleFold: (key, groups) => {
+          const list2 = migrateFold(cell.state.fold || [], "todos", groups);
           setState({
             set: {
               fold: list2.includes(key) ? list2.filter((k) => k !== key) : [...list2, key]

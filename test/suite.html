@@ -2661,6 +2661,46 @@ const S = {
       app.style.width = "";
     }
   },
+  async G12() {
+    const t = (text) => ({ text, state: "todo" });
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const docsLane = foldKey("todos", "lane", "/r/Docs", "GB");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    boot({ lanes: [
+      lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [] }),
+      lane({ tabId: "GA", label: "Cart lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart")] }),
+    ] }, { view: "todos", fold: [docs, docsLane] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const emptied = gFold().join("|") === [docs, docsLane, shop].join("|");
+    const stale = foldKey("todos", "project", "/r/Gone");
+    boot(gfx(), { view: "todos", fold: [stale] });
+    await wait();
+    data.lanesError = true; rerender(); await wait(300);
+    const partial = !!headOf("project", "Shop");
+    if (partial) { headOf("project", "Shop").click(); await wait(); }
+    data.lanesError = false;
+    const kept = gFold().join("|") === [stale, shop].join("|");
+    return { ok: emptied && partial && kept, detail: JSON.stringify({ emptied, partial, kept, fold: gFold() }) };
+  },
+  async G13() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const docsLane = foldKey("todos", "lane", "/r/Docs", "GB");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    boot(gfx(), { view: "todos", fold: ["todos:/r/Docs", "todos:/r/Docs:GB", "todos:/r/Gone", "needs"] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const upgraded = state.fold.join("|") === [docs, docsLane, "needs", shop].join("|");
+    const t = (text) => ({ text, state: "todo" });
+    boot({ lanes: [
+      lane({ tabId: "GB", label: "Alpha lane", checkout: "/r/Docs", phase: "running", todos: [t("One")] }),
+      lane({ tabId: "X1", label: "Beta lane", checkout: "/r/Docs:GB", phase: "running", todos: [t("Two")] }),
+    ] }, { view: "todos", fold: ["todos:/r/Docs:GB"] });
+    await wait();
+    headOf("project", "Docs").click(); await wait();
+    const ambiguous = state.fold.join("|") === foldKey("todos", "project", "/r/Docs");
+    return { ok: upgraded && ambiguous, detail: JSON.stringify({ upgraded, ambiguous, fold: state.fold }) };
+  },
   async H310(kind = "side") {
     surface = SURFACES[kind];
     const realTimeout = window.setTimeout;
