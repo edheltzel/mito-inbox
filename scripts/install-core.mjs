@@ -110,6 +110,7 @@ function sameFolder(a, b) {
 
 const HELPER_FILE = "mito-inbox-helper.mjs";
 const PLACEHOLDER = '"@@MITO_ED_ADDONS@@"';
+const MODE_PLACEHOLDER = '"@@MITO_ED_MITO_MODE@@"';
 const FLAGS = new Set(["--ed", "--mito-mode"]);
 const VALUED = new Set(["--dir", "--with"]);
 
@@ -218,7 +219,11 @@ export function install(
     const text = bundle.toString("utf8");
     if (text.split(PLACEHOLDER).length !== 2)
       stop("the Ed bundle has no add-on marker: run npm run build");
-    bundle = text.replace(PLACEHOLDER, JSON.stringify(names.join(",") || "none"));
+    if (text.split(MODE_PLACEHOLDER).length !== 2)
+      stop("the Ed bundle has no Mito-mode marker: run npm run build");
+    bundle = text
+      .replace(PLACEHOLDER, JSON.stringify(names.join(",") || "none"))
+      .replace(MODE_PLACEHOLDER, JSON.stringify(given.has("--mito-mode") ? "on" : "off"));
     manifest.state.show_failures ??= true;
     if (names.length) {
       manifest.helper = {

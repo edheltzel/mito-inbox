@@ -1561,9 +1561,11 @@ const S = {
   async C06() {
     const source = await fetch("./out/ed/mito-home.mjs").then((r) => r.text(), () => "");
     const marker = '"@@MITO_ED_ADDONS@@"';
+    const modeMarker = '"@@MITO_ED_MITO_MODE@@"';
     if (!source.includes(marker)) return { ok: false, detail: "test/out/ed/mito-home.mjs missing or has no marker: run sh test/setup.sh" };
-    const baked = async (names) => {
-      const url = URL.createObjectURL(new Blob([names === null ? source : source.replace(marker, JSON.stringify(names))], { type: "text/javascript" }));
+    const baked = async (names, mito = false) => {
+      const text = names === null ? source : source.replace(marker, JSON.stringify(names)).replace(modeMarker, JSON.stringify(mito ? "on" : "off"));
+      const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
       return (await import(url)).default({ h, hooks: appHooks, icon, tokens: T });
     };
     const publicHome = Home;
@@ -1576,14 +1578,17 @@ const S = {
     };
     const section = (text) => (text.match(/Add-ons[^]*?(?=What a reply sends|Never put)/) || [""])[0];
     const hasLine = (text) => /Add-ons|install\.mjs/.test(text);
-    const command = /node scripts\/install\.mjs --ed --with /;
     const asked = { ED_ADDONS: "docs" };
     const out = {
       publicPlain: await seen(publicHome, undefined),
       publicAsked: await seen(publicHome, asked),
       unbaked: await seen(await baked(null), asked),
       none: section(await seen(await baked("none"), {})),
+      noneMito: section(await seen(await baked("none", true), {})),
       list: section(await seen(await baked("todo,docs"), {})),
+      listMito: section(await seen(await baked("todo,docs", true), {})),
+      listMitoVarsOff: section(await seen(await baked("todo,docs", true), { BOARD_NOTES: "off", RECEIPTS: "off", RULES: "off" })),
+      listVarsOn: section(await seen(await baked("todo,docs"), { BOARD_NOTES: "on", RECEIPTS: "on", RULES: "on" })),
       all: section(await seen(await baked("todo,docs,muse"), {})),
       override: section(await seen(await baked("todo"), asked)),
       legacy: section(await seen(await baked("todo"), null)),
@@ -1591,14 +1596,18 @@ const S = {
       markup: section(await seen(await baked("<b>x</b>,todo"), {})),
     };
     Home = publicHome;
+    const has = (text, command) => text.includes("node scripts/install.mjs " + command + " (");
     const checks = {
       publicNever: !hasLine(out.publicPlain) && !hasLine(out.publicAsked),
       unbakedQuiet: !hasLine(out.unbaked),
-      none: /Add-ons on: none/.test(out.none) && command.test(out.none),
-      list: /Add-ons on: todo, docs(?!,)/.test(out.list) && command.test(out.list),
-      all: /Add-ons on: todo, docs, muse/.test(out.all),
+      none: /Add-ons on: none/.test(out.none) && has(out.none, "--ed --with todo,docs,muse"),
+      noneMito: /Add-ons on: none/.test(out.noneMito) && has(out.noneMito, "--ed --mito-mode --with todo,docs,muse"),
+      list: /Add-ons on: todo, docs(?!,)/.test(out.list) && has(out.list, "--ed --with todo,docs") && !out.list.includes("--mito-mode"),
+      listMito: has(out.listMito, "--ed --mito-mode --with todo,docs"),
+      mitoIsBakedNotVariable: has(out.listMitoVarsOff, "--ed --mito-mode --with todo,docs") && has(out.listVarsOn, "--ed --with todo,docs") && !out.listVarsOn.includes("--mito-mode"),
+      all: /Add-ons on: todo, docs, muse/.test(out.all) && has(out.all, "--ed --with todo,docs,muse"),
       overrideIgnored: /Add-ons on: ([a-z, ]*?)Change/.exec(out.override)?.[1] === "todo",
-      legacy: /Add-ons on: todo(?!,)/.test(out.legacy) && command.test(out.legacy),
+      legacy: /Add-ons on: todo(?!,)/.test(out.legacy) && has(out.legacy, "--ed --with todo"),
       legacyUndefined: /Add-ons on: todo, docs(?!,)/.test(out.legacyUndefined),
       markup: !/<b>/.test(out.markup) && /Add-ons on: todo(?!,)/.test(out.markup),
     };

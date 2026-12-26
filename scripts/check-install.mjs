@@ -1657,6 +1657,26 @@ for (const names of ["todo,docs", "todo,docs,muse"]) {
   );
 }
 {
+  const mitoBaked = (dir) =>
+    read(dir, "mito-home.mjs").match(/MITO_MODE = "([a-z@A-Z_]*)"/)?.[1];
+  const withMito = tmp("bake-mito");
+  install(withMito, "--ed", "--mito-mode", "--with", "todo");
+  const without = tmp("bake-no-mito");
+  install(without, "--ed", "--with", "todo");
+  const publicMito = tmp("bake-public-mito");
+  install(publicMito, "--mito-mode");
+  expect(
+    "an install with --mito-mode bakes that fact into the Ed bundle, and one without it bakes the opposite",
+    mitoBaked(withMito) === "on" && mitoBaked(without) === "off",
+  );
+  expect(
+    "no marker is left in an installed bundle",
+    ![withMito, without, publicMito].some((d) =>
+      /@@MITO_ED_/.test(read(d, "mito-home.mjs")),
+    ),
+  );
+}
+{
   const dir = tmp("roundtrip");
   install(dir, "--ed", "--with", "todo,docs,muse");
   install(dir);
@@ -1800,6 +1820,7 @@ for (const name of ["ED_ADDONS", "ed_addons", "Ed_Other"])
     !guard({ ...pub, vars: { ...pub.vars, [name]: { default: "none" } } }, ""),
   );
 const hidden = {
+  "mito-mode marker": "@@MITO_ED_MITO_MODE@@",
   tuxedo: "tuxedo",
   Muse: "Muse",
   48792: "48792",

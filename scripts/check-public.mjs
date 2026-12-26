@@ -60,6 +60,8 @@ for (const [label, text] of [
   for (const word of ["tuxedo", "Muse", "48792"])
     if (text.includes(word)) problems.push("public " + label + " contains " + word);
   if (/ed_addons/i.test(text)) problems.push("public " + label + " contains ED_ADDONS");
+  if (text.includes("@@MITO_ED_"))
+    problems.push("public " + label + " contains an Ed install marker");
   if (text.includes("mito-ed-build"))
     problems.push("public " + label + " contains the Ed build marker");
   if (/--ed\b|--with\b/.test(text))
