@@ -4879,7 +4879,9 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
   const reading = !!(selected || compose);
   const view = cell.state.view || "inbox";
   const rowFor = (id) => allConvos.flatMap((t) => t.messages).find((m) => m.id === id && !m.receipt);
-  const missingStale = !!todoMissing && (!!rowFor(todoMissing) || !todoGroups(lanes.data?.lanes).some((p) => p.lanes.some((l) => l.id === todoMissing)));
+  const missingStale = !!todoMissing && (!!rowFor(todoMissing) || !todoGroups(lanes.data?.lanes).some(
+    (p) => p.lanes.some((l) => l.id === todoMissing)
+  ));
   hooks.useEffect(() => {
     if (missingStale) setTodoMissing("");
   }, [missingStale]);

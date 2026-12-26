@@ -1884,7 +1884,9 @@ export default ({ h, hooks, icon, tokens }) =>
     const missingStale =
       !!todoMissing &&
       (!!rowFor(todoMissing) ||
-        !todoGroups(lanes.data?.lanes).some((p) => p.lanes.some((l) => l.id === todoMissing)));
+        !todoGroups(lanes.data?.lanes).some((p) =>
+          p.lanes.some((l) => l.id === todoMissing),
+        ));
     hooks.useEffect(() => {
       if (missingStale) setTodoMissing("");
     }, [missingStale]);
