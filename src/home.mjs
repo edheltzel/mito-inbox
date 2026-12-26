@@ -49,6 +49,7 @@ import { useSync } from "./sync.mjs";
 import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { laterImpl, switcherImpl } from "./ui/shell.mjs";
+import { todosImpl } from "./ui/todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
 
 export default ({ h, hooks, icon, tokens }) =>
@@ -1874,6 +1875,20 @@ export default ({ h, hooks, icon, tokens }) =>
         h("style", null, threadStyle),
         switcherImpl(() => ({ h, icon, setState, view })),
         laterImpl(() => ({ h, view })),
+        view === "todos" &&
+          todosImpl(() => ({
+            button,
+            h,
+            icon,
+            lanes: lanes.data?.lanes,
+            open: (id) => {
+              const row = allConvos
+                .flatMap((t) => t.messages)
+                .find((m) => m.id === id && !m.receipt);
+              setState({ set: { view: "inbox" } });
+              if (row) show(row);
+            },
+          })),
         h(
           "div",
           { className: "inboxView", hidden: view !== "inbox" },

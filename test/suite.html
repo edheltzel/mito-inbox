@@ -1987,7 +1987,7 @@ const S = {
     await click(".mail.thread", "Keep me");
     const box = document.querySelector(".reader textarea");
     box.value = "half a reply"; box.dispatchEvent(new Event("input", { bubbles: true })); await wait();
-    await click(".switcher button", "To-dos");
+    await click(".switcher button", "Plans");
     const away = document.querySelector(".inboxView")?.hidden === true && /later update/.test(document.querySelector(".later")?.textContent || "");
     await click(".switcher button", "Inbox");
     const kept = document.querySelector(".reader textarea")?.value;
@@ -2154,6 +2154,43 @@ const S = {
     const steady = y.log.slice(before).filter((r) => r.key === "lanes").length;
     y.close();
     return { ok: initial === "board,lanes,status" && join === 0 && steady >= 2 && steady <= 3, detail: JSON.stringify({ initial, join, steadyLanes: steady }) };
+  },
+  async T10() {
+    const t = (text, state) => ({ text, state });
+    boot({ lanes: [
+      lane({ tabId: "TA", label: "Checkout lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart", "done"), t("Wire tax", "doing"), t("Await legal", "blocked"), t("Write docs", "todo"), t("Odd one", "mystery")] }),
+      lane({ tabId: "TB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Index pages", "in_progress")] }),
+    ] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const projects = [...document.querySelectorAll(".todoProject")].map((p) => p.getAttribute("aria-label"));
+    const rowsOf = (name) => [...(([...document.querySelectorAll(".todoProject")].find((p) => p.getAttribute("aria-label") === name))?.querySelectorAll(".todoRow") || [])].map((r) => r.querySelector(".todoState").textContent + ":" + r.querySelector(".todoText").textContent);
+    const rows = rowsOf("Shop");
+    const docRows = rowsOf("Docs");
+    const want = ["Doing:Wire tax", "Blocked:Await legal", "To do:Write docs", "To do:Odd one", "Done:Ship cart"];
+    return { ok: projects.join() === "Docs,Shop" && rows.join("|") === want.join("|") && docRows.join() === "Doing:Index pages" && state.view === "todos", detail: JSON.stringify({ projects, rows, docRows }) };
+  },
+  async T11() {
+    boot({ lanes: [lane({ tabId: "TC", label: "Quiet", checkout: "/r/Shop", phase: "running" })] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const projects = document.querySelectorAll(".todoProject").length;
+    const says = document.querySelector(".later")?.textContent || "";
+    return { ok: projects === 0 && /No lane has tasks/.test(says), detail: JSON.stringify({ projects, says }) };
+  },
+  async T12() {
+    boot({ lanes: [lane({ tabId: "TD", label: "Wire it", checkout: "/r/Shop", phase: "waiting", ask: { askId: "t12", question: "Ship it?" }, todos: [{ text: "Wire tax", state: "doing" }] })] });
+    await wait();
+    await click(".switcher button", "To-dos");
+    const view = document.querySelector(".todosView");
+    const inputs = view.querySelectorAll("input, textarea, select, [contenteditable], [role=checkbox]").length;
+    const controls = [...view.querySelectorAll("button")].map((b) => b.textContent.trim());
+    const before = JSON.stringify(state);
+    view.querySelector(".todoRow").click(); await wait();
+    const unchanged = JSON.stringify(state) === before;
+    await click(".todoOpen", "Wire it");
+    const opened = state.view === "inbox" && !!document.querySelector(".reader") && document.querySelector(".reader").textContent.includes("Ship it?");
+    return { ok: inputs === 0 && controls.join() === "Wire it" && unchanged && opened, detail: JSON.stringify({ inputs, controls, unchanged, opened, view: state.view }) };
   },
   async V18() {
     const sessions = Array.from({ length: 30 }, (_, i) => ({ text: "Ibis session " + i + " about stuff", fields: { id: "i" + i, updatedAt: String(now - i * m), tabId: "t" + i } }));
