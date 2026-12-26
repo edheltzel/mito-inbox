@@ -1720,6 +1720,7 @@ const request = (port, text) =>
 {
   const dir = tmp("stub");
   install(dir, "--ed", "--with", "todo");
+  writeFileSync(join(isolated.HOME, "todo.txt"), "");
   reset();
   const host = await startHost(dir);
   const { port } = host;
