@@ -871,3 +871,13 @@ test("U12-10: chunks of two snapshots never combine, gaps and repeats are reject
   const lied = a.map((c, i) => (i ? c : { ...c, p0: c.p0.slice(1) }));
   assert.throws(() => unpack(lied));
 });
+
+test("U12-12: a route with a tab before todo: is read", async () => {
+  const w = world();
+  const folder = w.list(join(w.root, "repos", "Tabbed"), ["2026-12-01 tabbed task +tabbed"]);
+  w.addGlobal("2026-11-01 Tabbed +tabbed @route\ttodo:" + join(folder, "todo.txt"));
+  const snap = await read(w);
+  assert.equal(snap.skipped.length, 0);
+  assert.equal(snap.routes.length, 1);
+  assert.equal(snap.items.filter((i) => i.route).length, 1);
+});
