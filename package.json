@@ -24,6 +24,7 @@
     "esbuild": "0.28.2",
     "geist": "1.10.0",
     "lucide-static": "1.94.0",
+    "markdown-it": "15.2.1",
     "prettier": "3.10.3"
   }
 }
