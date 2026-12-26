@@ -525,18 +525,19 @@ export async function readTodos({
       const got = await guarded(bin, list, "lsa", ctx);
       if (got.moved) return { moved: true };
       if (got.error === READ_ONLY_FAILED) return { fatal: got.error };
-      if (got.error) return null;
+      if (got.error) return { failed: got.error };
       return parseListAll(got.out) ?? { changed: true };
     });
     const fatal = all.find((data) => data?.fatal);
     if (fatal) return { error: fatal.fatal };
     if (all.some((data) => data?.changed)) return { error: CHANGED };
     if (all[0]?.moved) return { error: MOVED };
+    if (all[0]?.failed) return { error: all[0].failed };
     const lost = new Set();
     all.forEach((data, i) => {
-      if (!data?.moved) return;
+      if (!data?.moved && !data?.failed) return;
       const entry = ran.find((r) => r.route.folder === lists[i].folder);
-      entry.error = MOVED;
+      entry.error = data.moved ? MOVED : data.failed;
       delete entry.rows;
       lost.add(entry);
     });

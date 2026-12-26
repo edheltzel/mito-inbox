@@ -1041,3 +1041,46 @@ test("read-only launch: readTodos and its per-list launches fail closed too", as
     injectSandbox(process.env.MITO_TEST_PASSTHROUGH);
   }
 });
+
+const archiveFailure = async (where, body, timeout) => {
+  const w = world();
+  w.addGlobal("2026-12-01 Task dep:old");
+  w.project("Demo", ["2026-12-01 Other dep:ghost"]);
+  w.lsa(w.home, ["x 2026-12-01 2026-11-01 archive id:old"]);
+  const fake = join(w.bin, "fail-lsa");
+  writeFileSync(
+    fake,
+    '#!/bin/sh\ncase "$*" in *lsa*) case "$PWD" in ' +
+      (where === "home" ? w.home : "*/repos/*") +
+      ") printf 'mito-sandbox-entered\\n'; " +
+      body +
+      ';; esac;; esac\nshift 2\nexec "$@"\n',
+  );
+  chmodSync(fake, 0o755);
+  injectSandbox(fake);
+  try {
+    return await read(w, timeout ? { timeout } : {});
+  } finally {
+    injectSandbox(process.env.MITO_TEST_PASSTHROUGH);
+  }
+};
+
+for (const [name, body, timeout, message] of [
+  ["exit 1", "exit 1", 0, "tuxedo failed"],
+  ["exit 71 after the sentinel", "exit 71", 0, "tuxedo failed"],
+  ["a timeout", "exec sleep 60", 1500, "tuxedo timed out"],
+]) {
+  test("U12-17: the home archive lookup failing with " + name + " fails the snapshot", async () => {
+    const snap = await archiveFailure("home", body, timeout);
+    assert.deepEqual({ error: snap.error }, { error: message });
+    assert.equal(snap.items, undefined);
+  });
+
+  test("U12-17: a project archive lookup failing with " + name + " is that route's error", async () => {
+    const snap = await archiveFailure("project", body, timeout);
+    assert.equal(snap.error, undefined);
+    assert.equal(snap.routes[0].error, message);
+    assert.equal(snap.items.filter((i) => i.route).length, 0);
+    assert.equal(snap.items.find((i) => i.raw.includes("Task")).status, "ready");
+  });
+}
