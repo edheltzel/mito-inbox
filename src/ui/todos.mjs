@@ -1,13 +1,28 @@
 import { todoGroups, todoLabel } from "../todos.mjs";
 
 export function todosImpl(ctx) {
-  const { button, h, icon, lanes, open } = ctx();
+  const { button, error, h, icon, lanes, note, open, retry } = ctx();
   const groups = todoGroups(lanes);
-  if (!groups.length)
-    return h("p", { className: "later", role: "status" }, "No lane has tasks right now.");
   return h(
     "div",
     { className: "todosView", "aria-label": "To-dos" },
+    error &&
+      h(
+        "p",
+        { role: "status" },
+        h(
+          "span",
+          null,
+          groups.length
+            ? "Showing last known tasks · lanes unavailable"
+            : "Lanes unavailable",
+          button({ onClick: retry }, "Retry"),
+        ),
+      ),
+    note && h("p", { role: "status", className: "todoNote" }, note),
+    !groups.length &&
+      !error &&
+      h("p", { className: "later", role: "status" }, "No lane has tasks right now."),
     groups.map((p) =>
       h(
         "section",
@@ -17,16 +32,7 @@ export function todosImpl(ctx) {
           h(
             "div",
             { key: l.id, className: "todoLane" },
-            button(
-              {
-                className: "todoOpen",
-                "data-control": "Open lane",
-                title: "Open this lane's thread in the Inbox",
-                onClick: () => open(l.id),
-              },
-              icon("list-checks"),
-              h("b", null, l.title),
-            ),
+            h("h4", null, l.title),
             h(
               "ul",
               null,
@@ -34,8 +40,17 @@ export function todosImpl(ctx) {
                 h(
                   "li",
                   { key: t.i, className: "todoRow s-" + t.state },
-                  h("span", { className: "todoState" }, todoLabel(t.state)),
-                  h("span", { className: "todoText" }, t.text),
+                  button(
+                    {
+                      className: "todoOpen",
+                      "data-control": "Open lane",
+                      title: "Open this lane's thread in the Inbox",
+                      onClick: () => open(l.id),
+                    },
+                    icon("list-checks"),
+                    h("span", { className: "todoState" }, todoLabel(t.state)),
+                    h("span", { className: "todoText" }, t.text),
+                  ),
                 ),
               ),
             ),

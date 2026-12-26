@@ -742,6 +742,16 @@
 .home .todoProject h3 {
   margin: 12px 0 4px;
 }
+.home .todoLane h4 {
+  margin: 8px 0 2px;
+}
+.home .todoRow button.todoOpen {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
 .home .todoLane ul {
   list-style: none;
   margin: 0 0 8px;

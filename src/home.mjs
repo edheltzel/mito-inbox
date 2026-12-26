@@ -170,6 +170,15 @@ export default ({ h, hooks, icon, tokens }) =>
       if (selected?.receipt)
         panel.current?.querySelector(".reader>header button")?.focus();
     }, [selected?.receipt]);
+    const [todoNote, setTodoNote] = hooks.useState("");
+    const readerFocus = hooks.useRef(false);
+    hooks.useEffect(() => {
+      if (!readerFocus.current || (cell.state.view || "inbox") !== "inbox") return;
+      const reader = panel.current?.querySelector(".reader");
+      if (!reader) return;
+      readerFocus.current = false;
+      (reader.querySelector("header button") || reader).focus({ preventScroll: true });
+    });
     const context = host.useContext();
     const sync = useSync(hooks, {
       workspace: context?.workspace ?? "",
@@ -1880,13 +1889,19 @@ export default ({ h, hooks, icon, tokens }) =>
             button,
             h,
             icon,
+            error: lanes.error,
             lanes: lanes.data?.lanes,
+            note: todoNote,
+            retry: () => refresh.current(),
             open: (id) => {
               const row = allConvos
                 .flatMap((t) => t.messages)
                 .find((m) => m.id === id && !m.receipt);
+              if (!row) return setTodoNote("This lane has no thread in the Inbox.");
+              setTodoNote("");
+              readerFocus.current = true;
+              show(row);
               setState({ set: { view: "inbox" } });
-              if (row) show(row);
             },
           })),
         h(
