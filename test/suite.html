@@ -2599,12 +2599,16 @@ const S = {
     await wait(700);
     const kept = state.fold.includes("needs") && state.fold.includes(shop) && state.fold.length === 252;
     const collapsed = headOf("project", "Shop")?.getAttribute("aria-expanded") === "false";
+    const bump = async (n) => { data.lanes = { lanes: gfx().lanes.map((l, i) => i ? l : { ...l, todos: [...l.todos, { text: "N" + n, state: "done" }] }), projects: [], closed: [] }; rerender(); await wait(300); };
+    await bump(1);
+    const early = state.fold.length === 252;
+    await bump(2);
     headOf("lane", "Search lane").click(); await wait();
     const lane = foldKey("todos", "lane", "/r/Docs", "GB");
     const pruned = state.fold.join("|") === ["needs", shop, lane].join("|");
     headOf("lane", "Search lane").click(); await wait();
     const reopened = state.fold.join("|") === ["needs", shop].join("|");
-    return { ok: kept && collapsed && pruned && reopened, detail: JSON.stringify({ kept, collapsed, pruned, reopened, fold: state.fold.slice(0, 4), n: state.fold.length }) };
+    return { ok: kept && early && collapsed && pruned && reopened, detail: JSON.stringify({ kept, early, collapsed, pruned, reopened, fold: state.fold.slice(0, 4), n: state.fold.length }) };
   },
   async G09() {
     const t = (text) => ({ text, state: "todo" });
@@ -2690,7 +2694,7 @@ const S = {
     boot(gfx(), { view: "todos", fold: ["todos:/r/Docs", "todos:/r/Docs:GB", "todos:/r/Gone", "needs"] });
     await wait();
     headOf("project", "Shop").click(); await wait();
-    const upgraded = state.fold.join("|") === [docs, docsLane, "needs", shop].join("|");
+    const upgraded = state.fold.join("|") === [docs, docsLane, "todos:/r/Gone", "needs", shop].join("|");
     const t = (text) => ({ text, state: "todo" });
     boot({ lanes: [
       lane({ tabId: "GB", label: "Alpha lane", checkout: "/r/Docs", phase: "running", todos: [t("One")] }),
@@ -2700,6 +2704,39 @@ const S = {
     headOf("project", "Docs").click(); await wait();
     const ambiguous = state.fold.join("|") === foldKey("todos", "project", "/r/Docs");
     return { ok: upgraded && ambiguous, detail: JSON.stringify({ upgraded, ambiguous, fold: state.fold }) };
+  },
+  async G14() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const shop = foldKey("todos", "project", "/r/Shop");
+    const t = (text) => ({ text, state: "todo" });
+    boot({ lanes: [lane({ tabId: "GA", label: "Cart lane", checkout: "/r/Shop", phase: "running", todos: [t("Ship cart")] })] }, { view: "todos", fold: [docs, "todos:/r/Docs:GB"] });
+    await wait();
+    headOf("project", "Shop").click(); await wait();
+    const kept = gFold().join("|") === [docs, "todos:/r/Docs:GB", shop].join("|");
+    data.lanes = { lanes: gfx().lanes, projects: [], closed: [] };
+    rerender(); await wait(300);
+    const collapsed = headOf("project", "Docs")?.getAttribute("aria-expanded") === "false";
+    return { ok: kept && collapsed, detail: JSON.stringify({ kept, collapsed, fold: gFold() }) };
+  },
+  async G15() {
+    const docs = foldKey("todos", "project", "/r/Docs");
+    const t = (text) => ({ text, state: "todo" });
+    const docsLanes = { lanes: [lane({ tabId: "GB", label: "Search lane", checkout: "/r/Docs", phase: "running", todos: [t("Crawl")] })] };
+    const expanded = () => headOf("project", "Docs").getAttribute("aria-expanded") === "true";
+    boot(docsLanes, { view: "todos", fold: ["todos:/r/Docs"] });
+    await wait();
+    const shownFolded = !expanded();
+    headOf("project", "Docs").click(); await wait();
+    const opened = expanded() && gFold().length === 0;
+    boot(docsLanes, { view: "todos", fold: state.fold });
+    await wait();
+    const remount = expanded();
+    headOf("project", "Docs").click(); await wait();
+    const closed = !expanded() && gFold().join("|") === docs;
+    boot(docsLanes, { view: "todos", fold: state.fold });
+    await wait();
+    const stays = !expanded();
+    return { ok: shownFolded && opened && remount && closed && stays, detail: JSON.stringify({ shownFolded, opened, remount, closed, stays, fold: gFold() }) };
   },
   async H310(kind = "side") {
     surface = SURFACES[kind];

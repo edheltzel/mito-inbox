@@ -3120,12 +3120,34 @@ var STATE_LABEL = {
 };
 var DEFAULT_STATES = ["todo", "doing", "blocked"];
 var foldKey = (scope, ...parts) => scope + ":" + JSON.stringify(parts);
+function liveFold(scope, projects) {
+  const live = /* @__PURE__ */ new Set();
+  for (const p of projects) {
+    live.add(foldKey(scope, "project", p.key));
+    for (const l of p.lanes)
+      for (const level of ["lane", "done", "shown"])
+        live.add(foldKey(scope, level, p.key, l.id));
+  }
+  return live;
+}
+function missedFold(folded, scope, projects, misses, limit) {
+  const live = liveFold(scope, projects);
+  const seen = /* @__PURE__ */ new Map();
+  const drop = /* @__PURE__ */ new Set();
+  for (const k of folded) {
+    if (!k.startsWith(scope + ":")) continue;
+    const n = live.has(k) ? 0 : (misses.get(k) || 0) + 1;
+    if (n) seen.set(k, n);
+    if (n >= limit) drop.add(k);
+  }
+  misses.clear();
+  for (const [k, n] of seen) misses.set(k, n);
+  return drop;
+}
 function migrateFold(folded, scope, projects) {
   if (!projects) return folded;
-  const live = /* @__PURE__ */ new Set();
   const legacy = /* @__PURE__ */ new Map();
   const add = (key, ...parts) => {
-    live.add(key);
     const old = scope + ":" + parts.join(":");
     legacy.set(old, legacy.has(old) ? null : key);
   };
@@ -3140,9 +3162,9 @@ function migrateFold(folded, scope, projects) {
   const out = [];
   for (const k of folded) {
     if (!k.startsWith(scope + ":")) out.push(k);
-    else if (k.startsWith(scope + ":[")) {
-      if (live.has(k)) out.push(k);
-    } else if (legacy.get(k)) out.push(legacy.get(k));
+    else if (k.startsWith(scope + ":[")) out.push(k);
+    else if (!legacy.has(k)) out.push(k);
+    else if (legacy.get(k)) out.push(legacy.get(k));
   }
   return [...new Set(out)];
 }
@@ -3378,6 +3400,7 @@ function todosImpl(ctx) {
   const view = groupView(groups, picked);
   const complete = Array.isArray(lanes) && !error;
   const everyGroup = complete ? todoGroups(lanes, { empty: true }) : null;
+  const fold = migrateFold(folded, "todos", everyGroup);
   const row = (t, l) => h(
     "li",
     { key: t.i, className: "todoRow s-" + t.state },
@@ -3427,7 +3450,7 @@ function todosImpl(ctx) {
     groupTreeImpl(() => ({
       button,
       count,
-      folded,
+      folded: fold,
       h,
       icon,
       renderRow: row,
@@ -3809,6 +3832,14 @@ var home_default = ({ h, hooks, icon, tokens }) => function Home({ host, window:
         });
     });
   }, [cell.state.stateVersion]);
+  const foldMisses = hooks.useRef(/* @__PURE__ */ new Map());
+  hooks.useEffect(() => {
+    if (lanes.error || lanes.isFetching || !Array.isArray(lanes.data?.lanes)) return;
+    const groups = todoGroups(lanes.data.lanes, { empty: true });
+    const list2 = migrateFold(cell.state.fold || [], "todos", groups);
+    const drop = missedFold(list2, "todos", groups, foldMisses.current, 3);
+    if (drop.size) setState({ set: { fold: list2.filter((k) => !drop.has(k)) } });
+  }, [lanes.data]);
   const confirmed = cell.state.confirmed || [];
   hooks.useEffect(() => {
     if (!cfg.receipts || !boardCards || !cell.state.history?.length) return;

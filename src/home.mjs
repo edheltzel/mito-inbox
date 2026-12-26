@@ -50,7 +50,7 @@ import { pastMatches } from "./search.mjs";
 import { pastImpl } from "./ui/past.mjs";
 import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
-import { migrateFold } from "./grouping.mjs";
+import { migrateFold, missedFold } from "./grouping.mjs";
 import { groupKeysImpl } from "./ui/grouping.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
@@ -317,6 +317,14 @@ export default ({ h, hooks, icon, tokens }) =>
           });
       });
     }, [cell.state.stateVersion]);
+    const foldMisses = hooks.useRef(new Map());
+    hooks.useEffect(() => {
+      if (lanes.error || lanes.isFetching || !Array.isArray(lanes.data?.lanes)) return;
+      const groups = todoGroups(lanes.data.lanes, { empty: true });
+      const list = migrateFold(cell.state.fold || [], "todos", groups);
+      const drop = missedFold(list, "todos", groups, foldMisses.current, 3);
+      if (drop.size) setState({ set: { fold: list.filter((k) => !drop.has(k)) } });
+    }, [lanes.data]);
     const confirmed = cell.state.confirmed || [];
     hooks.useEffect(() => {
       if (!cfg.receipts || !boardCards || !cell.state.history?.length) return;

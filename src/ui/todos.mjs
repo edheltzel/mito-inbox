@@ -1,4 +1,4 @@
-import { groupView, stateCounts } from "../grouping.mjs";
+import { groupView, migrateFold, stateCounts } from "../grouping.mjs";
 import { todoGroups, todoLabel } from "../todos.mjs";
 import { groupFilterImpl, groupTreeImpl } from "./grouping.mjs";
 
@@ -26,6 +26,7 @@ export function todosImpl(ctx) {
   const view = groupView(groups, picked);
   const complete = Array.isArray(lanes) && !error;
   const everyGroup = complete ? todoGroups(lanes, { empty: true }) : null;
+  const fold = migrateFold(folded, "todos", everyGroup);
   const row = (t, l) =>
     h(
       "li",
@@ -84,7 +85,7 @@ export function todosImpl(ctx) {
     groupTreeImpl(() => ({
       button,
       count,
-      folded,
+      folded: fold,
       h,
       icon,
       renderRow: row,

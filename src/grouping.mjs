@@ -9,12 +9,36 @@ export const DEFAULT_STATES = ["todo", "doing", "blocked"];
 
 export const foldKey = (scope, ...parts) => scope + ":" + JSON.stringify(parts);
 
+export function liveFold(scope, projects) {
+  const live = new Set();
+  for (const p of projects) {
+    live.add(foldKey(scope, "project", p.key));
+    for (const l of p.lanes)
+      for (const level of ["lane", "done", "shown"])
+        live.add(foldKey(scope, level, p.key, l.id));
+  }
+  return live;
+}
+
+export function missedFold(folded, scope, projects, misses, limit) {
+  const live = liveFold(scope, projects);
+  const seen = new Map();
+  const drop = new Set();
+  for (const k of folded) {
+    if (!k.startsWith(scope + ":")) continue;
+    const n = live.has(k) ? 0 : (misses.get(k) || 0) + 1;
+    if (n) seen.set(k, n);
+    if (n >= limit) drop.add(k);
+  }
+  misses.clear();
+  for (const [k, n] of seen) misses.set(k, n);
+  return drop;
+}
+
 export function migrateFold(folded, scope, projects) {
   if (!projects) return folded;
-  const live = new Set();
   const legacy = new Map();
   const add = (key, ...parts) => {
-    live.add(key);
     const old = scope + ":" + parts.join(":");
     legacy.set(old, legacy.has(old) ? null : key);
   };
@@ -29,9 +53,9 @@ export function migrateFold(folded, scope, projects) {
   const out = [];
   for (const k of folded) {
     if (!k.startsWith(scope + ":")) out.push(k);
-    else if (k.startsWith(scope + ":[")) {
-      if (live.has(k)) out.push(k);
-    } else if (legacy.get(k)) out.push(legacy.get(k));
+    else if (k.startsWith(scope + ":[")) out.push(k);
+    else if (!legacy.has(k)) out.push(k);
+    else if (legacy.get(k)) out.push(legacy.get(k));
   }
   return [...new Set(out)];
 }
