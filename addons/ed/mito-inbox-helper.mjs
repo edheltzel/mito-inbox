@@ -5,6 +5,9 @@ import {
   accessSync,
   closeSync,
   constants,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
   fstatSync,
   openSync,
   opendirSync,
@@ -456,9 +459,48 @@ const byRank = (a, b) =>
   a.n - b.n ||
   a.order - b.order;
 
-const TODO_SECRET = randomBytes(32);
-const routeId = (folder) =>
-  createHmac("sha256", TODO_SECRET).update(folder).digest("hex").slice(0, 16);
+const KEY_FILE = "route.key";
+const loose = randomBytes(32);
+const keys = new Map();
+
+function readKey(file) {
+  const st = lstatSync(file);
+  if (!st.isFile() || (st.mode & 0o077) !== 0) return null;
+  const text = readFileSync(file, "utf8").trim();
+  return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : null;
+}
+
+function stateKey(dir) {
+  if (!dir) return loose;
+  if (keys.has(dir)) return keys.get(dir);
+  let key = loose;
+  const file = join(dir, KEY_FILE);
+  try {
+    key = readKey(file) ?? loose;
+  } catch (err) {
+    if (err.code !== "ENOENT") return keys.set(dir, loose).get(dir);
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const fresh = randomBytes(32);
+      writeFileSync(file, fresh.toString("hex") + "\n", { flag: "wx", mode: 0o600 });
+      key = fresh;
+    } catch {
+      try {
+        key = readKey(file) ?? loose;
+      } catch {}
+    }
+  }
+  keys.set(dir, key);
+  return key;
+}
+
+export function defaultStateDir(env = process.env) {
+  if (env.MITO_HELPER_STATE) return env.MITO_HELPER_STATE;
+  return env.HOME ? join(env.HOME, ".local", "state", "mito-inbox") : null;
+}
+
+const routeIdFor = (stateDir) => (folder) =>
+  createHmac("sha256", stateKey(stateDir)).update(folder).digest("hex").slice(0, 16);
 const PRIVATE = new WeakMap();
 const PATH_TOKEN = /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/)(?!\/)[^\s"'),;]+)/g;
 
@@ -515,7 +557,9 @@ async function readTodosPrivate({
   timeZone,
   beforeLaunch,
   keyFor,
+  stateDir,
 } = {}) {
+  const routeId = routeIdFor(stateDir);
   const bin = tuxedo || findTuxedo();
   if (!bin) return { error: "tuxedo not found" };
   const homeBefore = look({ folder: home, strict: false });
@@ -747,12 +791,13 @@ export function createTodoFeed({
   now = () => Date.now(),
   timeZone,
   keyFor,
+  stateDir,
 } = {}) {
   let snapshot = null;
   let pending = null;
   const read = async () => {
     try {
-      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone, keyFor });
+      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone, keyFor, stateDir });
     } catch {
       snapshot = { error: "todo read failed", at: now() };
     }
@@ -1590,7 +1635,7 @@ if (isMain && process.argv[2] === LIFELINE) {
         if (error.code === "ESRCH") stop();
       }
     }, 2000).unref();
-  const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME, keyFor: docs?.keyFor }) : null;
+  const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME, keyFor: docs?.keyFor, stateDir: defaultStateDir() }) : null;
   if (feed) {
     feed.refresh();
     setInterval(() => feed.refresh(), 15000);
