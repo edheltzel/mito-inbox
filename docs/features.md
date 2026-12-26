@@ -75,8 +75,9 @@ The **top bar** sits above the list and holds quick filters.
 
 | ID | Feature | What it does | Where | Needs | Covers | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| FS-1 | Search | Searches the messages in the list as you type. Press / or Command+K to jump to the search box. | Toolbar | - | `export:src/ui/toolbar.mjs#toolsImpl` `control:Search messages` `key:/` `key:k` | T01, F12, U3 |
+| FS-1 | Search | Searches the messages in the list as you type. Press / or Command+K to jump to the search box. | Toolbar | - | `export:src/ui/toolbar.mjs#toolsImpl` `control:Search messages` `control:Clear search` `key:/` `key:k` | T01, F12, U3 |
 | FS-2 | Filter | Filters by type, project and state, and by unread only. Clear all removes every filter. | Toolbar | - | `export:src/ui/threads.mjs#scopeImpl` `control:Filter` `control:Clear all` `control:Type` | B04, F11, R01 |
+| FS-3 | Past | When you type in the search box, a Past section follows the results. It lists archived threads, saved replies with their status (Sent, Delivered, Sending or Failed), closed lanes Empryo still lists, recent sessions in this workspace and matching projects. Each group shows its first 20 matches, and Show all lists the rest. Archived threads and replies open in the reader. A Show project row shows that project. Closed lanes match their project name, as shown, and their worktree name. Past never changes the counts or chips. | Below search results | - | `export:src/search.mjs#pastMatches` `export:src/ui/past.mjs#pastImpl` `control:Show project` `control:Show all` | V10, V11, V12, V13, V14, V15, V16, V17, V18 |
 
 ## Sort and group
 
@@ -145,6 +146,15 @@ Below 800 px wide the panel changes shape.
 | --- | --- | --- | --- | --- | --- | --- |
 | HL-1 | Health line | Shows whether Mito is working, the **cache** state (whether the model still holds this chat in memory, which makes the next turn faster and cheaper) and the time of the last update. It shows Offline · Retry when a read fails. | Bottom of the side menu | - | `pulse:tabs` `control:Dismiss` | C01, C02, C03 |
 | HL-2 | Changes and sessions | Counts changed files and recent sessions in Settings. | Settings | - | `pulse:git` `pulse:sessions` | capture:v=settings |
+
+## Views and the full page
+
+The **switcher** is the row of four buttons at the top of the panel. The **full page** is the same Inbox opened as its own tab in the main window, next to My work and My tools.
+
+| ID | Feature | What it does | Where | Needs | Covers | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| VW-1 | Switcher | Moves between Inbox, To-dos, Plans and Handoffs. The Inbox keeps its open thread, draft, filters and scroll while you are away, and its keyboard shortcuts work only while it is shown. To-dos, Plans and Handoffs say they arrive in a later update. Below 540 px wide the buttons show icons only and keep their names for screen readers. | Top of the panel | - | `export:src/ui/shell.mjs#switcherImpl` `export:src/ui/shell.mjs#laterImpl` `state:view` `control:To-dos` `control:Plans` `control:Handoffs` | V01, V02, V03, V04, V05, capture:v=todos |
+| VW-2 | Full page | Command+Shift+I opens the Inbox as a page in the main window. The side panel stays where it is and still resizes. Both share saved settings and one set of reads; each keeps its own open thread and draft. The title-bar Mito Inbox button still opens and hides only the side panel. | Main window, any chat | - | `extension:inbox-page` `reflex:mod+shift+i` | X06, X07, Y25 |
 
 ## Something went wrong?
 

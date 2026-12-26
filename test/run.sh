@@ -11,5 +11,7 @@ if [ "$1" = "clean" ]; then
   page=clean.html
   query=
 fi
-"$chrome" --headless --allow-file-access-from-files --virtual-time-budget=240000 --window-size=1300,900 --dump-dom "file://$dir/$page$query" 2>/dev/null > "$dir/out/dom.html"
+profile=$(mktemp -d)
+"$chrome" --headless --user-data-dir="$profile" --allow-file-access-from-files --virtual-time-budget=240000 --window-size=1300,900 --dump-dom "file://$dir/$page$query" 2>/dev/null > "$dir/out/dom.html"
+rm -rf "$profile"
 node "$dir/report.mjs" "$dir/out/dom.html"

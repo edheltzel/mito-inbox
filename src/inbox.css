@@ -712,3 +712,66 @@
   justify-content: center;
   flex: none;
 }
+
+.home .switcher {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.home .switcher button {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  font-size: 13px;
+  min-height: var(--hit);
+}
+.home .switcher button[aria-pressed="true"] {
+  background: var(--chosen);
+}
+.home .later {
+  margin: 16px 8px;
+  color: var(--dim);
+}
+.home [hidden] {
+  display: none !important;
+}
+.home .past {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.home .past h3 {
+  margin: 0 0 4px;
+}
+.home .past h4 {
+  display: flex;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+.home .pastRow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--base);
+}
+.home button.pastRow {
+  flex-direction: row;
+  align-items: center;
+}
+@container (max-width: 540px) {
+  .home .switcher button span {
+    display: none;
+  }
+}
+.home .pastAnswer {
+  padding: 0 8px 6px;
+  overflow-wrap: anywhere;
+}

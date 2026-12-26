@@ -110,6 +110,12 @@ const cases = [
     change: (t) => t + "\n",
     expect: "ok",
   },
+  {
+    name: "drop the Show project control from its feature",
+    file: "docs/features.md",
+    change: (t) => t.replace(" `control:Show project`", ""),
+    expect: "does not name control:Show project",
+  },
 ];
 const tracked = execFileSync(
   "git",
@@ -128,20 +134,27 @@ const results = await Promise.all(
       cpSync(join(root, file), join(dir, file), { recursive: true });
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
     symlinkSync(join(root, "test", "vendor"), join(dir, "test", "vendor"));
+    symlinkSync(join(root, "test", "out"), join(dir, "test", "out"));
     const path = join(dir, c.file);
     const before = readFileSync(path, "utf8");
     const after = c.change(before);
     if (after === before) return { c, ok: false, why: "the change did not apply" };
     writeFileSync(path, after);
     if (c.rebuild) execFileSync("node", ["scripts/build.mjs"], { cwd: dir });
+    const started = Date.now();
     const run = spawnSync("node", ["scripts/check-docs.mjs"], {
       cwd: dir,
       encoding: "utf8",
     });
+    const ms = Date.now() - started;
     rmSync(dir, { recursive: true, force: true });
     const out = run.stdout + run.stderr;
     return {
       c,
+      ms,
+      status: run.status,
+      signal: run.signal,
+      out,
       ok: c.pass ? run.status === 0 : run.status === 1 && out.includes(c.expect),
       why: c.pass
         ? run.status === 0
@@ -159,8 +172,25 @@ const results = await Promise.all(
     };
   }),
 );
-for (const { c, ok, why } of results) {
+for (const { c, ok, why, ms, status, signal, out } of results) {
   if (!ok) failed = true;
-  console.log((ok ? "ok   " : "FAIL ") + c.name + ": " + why);
+  console.log(
+    (ok ? "ok   " : "FAIL ") +
+      c.name +
+      ": " +
+      why +
+      (ms === undefined ? "" : " (" + ms + " ms)"),
+  );
+  if (!ok && out !== undefined) {
+    console.log(
+      "     exit " +
+        status +
+        (signal ? ", signal " + signal : "") +
+        " after " +
+        ms +
+        " ms; check output:",
+    );
+    for (const line of out.trim().split("\n").slice(-30)) console.log("     | " + line);
+  }
 }
 process.exit(failed ? 1 : 0);
