@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -1074,6 +1075,64 @@ for (const [label, existing] of [
     total > 0 && bad.length === 0,
   );
   if (bad.length) console.log("     failed at steps " + bad.join(","));
+}
+{
+  const prepareHome = () => {
+    const home = realpathSync(tmp("dotdot"));
+    mkdirSync(join(home, "a"));
+    mkdirSync(join(home, "b", "sub"), { recursive: true });
+    symlinkSync(join(home, "b", "sub"), join(home, "a", "link"));
+    return home;
+  };
+  const viaLink = (home) => home + "/a/link/../new";
+  const counting = faulty(Infinity);
+  const first = prepareHome();
+  run(["--dir", viaLink(first), "--ed"], { edSource: edFrom, fs: counting.io });
+  expect(
+    "an install through link/.. lands where the OS puts it (b/new), not at the lexical a/new",
+    existsSync(join(first, "b", "new", "mito-home.mjs")) &&
+      !existsSync(join(first, "a", "new")),
+  );
+  const total = counting.count();
+  const bad = [];
+  for (let at = 1; at <= total; at++) {
+    const home = prepareHome();
+    const before = tree(home);
+    let threw = false;
+    try {
+      run(["--dir", viaLink(home), "--ed"], { edSource: edFrom, fs: faulty(at).io });
+    } catch (error) {
+      threw = /injected failure/.test(error.message);
+    }
+    if (!threw || tree(home) !== before) bad.push(at);
+  }
+  expect(
+    "a failure injected at each of " +
+      total +
+      " steps through link/.. leaves the whole tree as it was",
+    total > 0 && bad.length === 0,
+  );
+  if (bad.length) console.log("     failed at steps " + bad.join(","));
+}
+{
+  const lane = { ...hostEnv, EMPRYO_TMP: "/x/.empryo/tmp/tabs/t" };
+  const area = join(realpathSync(tmp("lane-dotdot")), ".empryo", "tmp", "u");
+  mkdirSync(area, { recursive: true });
+  const elsewhere = join(realpathSync(tmp("lane-elsewhere")), "x", "y");
+  mkdirSync(elsewhere, { recursive: true });
+  symlinkSync(elsewhere, join(area, "link"));
+  let message = "";
+  try {
+    run(["--dir", area + "/link/../new", "--ed"], { edSource: edFrom, env: lane });
+  } catch (error) {
+    message = error.message;
+  }
+  expect(
+    "a lane --dir that leaves .empryo/tmp through link/.. is refused and nothing is created",
+    /under \.empryo\/tmp/.test(message) &&
+      !existsSync(join(area, "new")) &&
+      !existsSync(join(elsewhere, "..", "new")),
+  );
 }
 {
   const dir = tmp("roundtrip");

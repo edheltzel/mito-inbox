@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -13,7 +14,15 @@ import {
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse as parsePath,
+  resolve,
+  sep,
+} from "node:path";
 
 const KNOWN = ["todo", "docs", "muse"];
 
@@ -21,14 +30,44 @@ const KNOWN = ["todo", "docs", "muse"];
 // fall-back to the default folder, a symlink alias, a case alias). They do not defend
 // against a hostile process racing the installer.
 
-function canonical(path) {
-  const rest = [];
-  let base = resolve(path);
-  while (!existsSync(base) && dirname(base) !== base) {
-    rest.unshift(basename(base));
-    base = dirname(base);
+function destination(path) {
+  const raw = isAbsolute(path) ? path : process.cwd() + sep + path;
+  let current = parsePath(raw).root;
+  const missing = [];
+  for (const part of raw.slice(current.length).split(sep)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (missing.length)
+        throw new Error(
+          "--dir goes up with .. through a folder that does not exist yet: " + path,
+        );
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    if (missing.length) {
+      missing.unshift(next);
+      current = next;
+      continue;
+    }
+    try {
+      lstatSync(next);
+    } catch {
+      missing.unshift(next);
+      current = next;
+      continue;
+    }
+    try {
+      current = realpathSync(next);
+    } catch {
+      throw new Error("--dir goes through a link that points nowhere: " + next);
+    }
   }
-  return join(realpathSync(base), ...rest);
+  return { path: current, missing };
+}
+
+function canonical(path) {
+  return destination(path).path;
 }
 
 function sameIdentity(a, b) {
@@ -121,7 +160,8 @@ export function install(
 
   const home = env.HOME || homedir();
   const defaultDir = join(home, ".empryo", "morphs");
-  const dir = given.get("--dir") || defaultDir;
+  const target = destination(given.get("--dir") || defaultDir);
+  const dir = target.path;
   const guard = () => {
     if ("EMPRYO_TMP" in env) {
       const parts = key(dir).split(sep);
@@ -182,8 +222,7 @@ export function install(
   const removed = names.length ? [] : [HELPER_FILE];
   const touched = [...files.map(([name]) => name), ...removed];
 
-  const madeDirs = [];
-  for (let at = resolve(dir); !existsSync(at); at = dirname(at)) madeDirs.push(at);
+  const madeDirs = target.missing;
   const token = () => (io.token ? io.token() : randomBytes(6).toString("hex"));
   let root = dir;
   let pinned = null;
