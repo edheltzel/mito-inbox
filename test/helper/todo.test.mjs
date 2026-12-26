@@ -875,6 +875,15 @@ test("server U12-07/08: one exact Host, no fetch metadata, hardening headers on 
   }
 });
 
+const crc32Of = (text) => {
+  let c = 0xffffffff;
+  for (let i = 0; i < text.length; i++) {
+    c ^= text.charCodeAt(i);
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
+};
+
 const bigSnapshot = (count, size) => ({
   at: NOON,
   items: Array.from({ length: count }, (_, i) => ({ n: i, raw: "x".repeat(size) })),
@@ -903,6 +912,23 @@ test("U12-10: chunks of two snapshots never combine, gaps and repeats are reject
   assert.throws(() => unpack([]));
   const lied = a.map((c, i) => (i ? c : { ...c, p0: c.p0.slice(1) }));
   assert.throws(() => unpack(lied));
+});
+
+test("U12-13: the sid carries a CRC-32 and the length; an equal-length corrupted chunk is rejected", () => {
+  const a = pack(bigSnapshot(40, 200));
+  const sid = a[0].text.split(":")[5];
+  assert.match(sid, /^[0-9a-f]{12}$/);
+  const body = (c) => Object.keys(c).filter((k) => /^p\d+$/.test(k)).sort((x, y) => x.slice(1) - y.slice(1)).map((k) => c[k]).join("");
+  const encoded = a.map(body).join("");
+  assert.equal(parseInt(sid.slice(8), 16), encoded.length & 0xffff);
+  assert.equal(parseInt(sid.slice(0, 8), 16), crc32Of(encoded));
+  assert.equal(unpack(a).items.length, 40);
+  const flip = (ch) => (ch === "A" ? "B" : "A");
+  const bad = a.map((c, i) => (i === 1 ? { ...c, p0: flip(c.p0[0]) + c.p0.slice(1) } : c));
+  assert.equal(body(bad[1]).length, body(a[1]).length);
+  assert.throws(() => unpack(bad), /inconsistent/);
+  const swapped = a.map((c) => ({ ...c, text: c.text.replace(sid, sid.slice(0, 8) + "0000") }));
+  assert.throws(() => unpack(swapped), /inconsistent/);
 });
 
 test("U12-12: a route with a tab before todo: is read", async () => {
