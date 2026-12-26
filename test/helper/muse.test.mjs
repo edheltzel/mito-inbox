@@ -624,3 +624,94 @@ test("F3: a plan file replaced by another file while Muse starts is refused", as
     child.kill();
   }
 });
+
+test("F5: two viewers with different numbers both get 409 when the plan is replaced during startup", async () => {
+  const w = world();
+  writeFileSync(join(w.bin, "muse-mode"), "slow");
+  const { port, child } = await boot(w);
+  try {
+    const a = await snap(port);
+    const b = await snap(port);
+    assert.notEqual(a.twin("a").n, b.twin("a").n);
+    const pending = [a, b].map((s) =>
+      open(port, s.token, { id: s.twin("a").id, n: s.twin("a").n }),
+    );
+    assert.ok(await wait(() => w.calls().length === 1));
+    await new Promise((r) => setTimeout(r, 150));
+    const file = join(w.repo, "docs", "plans", "a.md");
+    writeFileSync(file + ".new", "Updated draft");
+    renameSync(file + ".new", file);
+    const results = await Promise.all(pending);
+    assert.deepEqual(
+      results.map((r) => r.status),
+      [409, 409],
+    );
+    assert.ok(results.every((r) => !r.body.includes("url")));
+    assert.equal(w.calls().length, 1);
+    assert.ok(await gone(w.calls()[0].pid));
+  } finally {
+    child.kill();
+  }
+});
+
+test("F6: the wrapper refuses any argument shape but one absolute real path and starts nothing", async () => {
+  const w = world();
+  const marker = join(w.root, "marker");
+  const plan = join(w.repo, "docs", "plans", "a.md");
+  const run = (...args) =>
+    new Promise((resolve) => {
+      const c = spawn(process.execPath, [HELPER, "--muse-lifeline", ...args], {
+        env: { ...process.env, MITO_MUSE_BUN: process.execPath, MITO_MUSE: w.muse },
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      children.add(c);
+      let err = "";
+      c.stderr.on("data", (d) => (err += d));
+      c.on("close", (code) => resolve({ code, err }));
+      setTimeout(() => c.kill("SIGKILL"), 3000);
+    });
+  const shapes = [
+    [],
+    [
+      process.execPath,
+      "-e",
+      "require('fs').writeFileSync(" + JSON.stringify(marker) + ",'x')",
+    ],
+    ["/bin/sh", "-c", "echo x > " + marker],
+    [process.execPath, w.muse, "open", plan],
+    [plan, "--json"],
+    ["a.md"],
+    [w.repo + "/docs/plans/../plans/a.md"],
+  ];
+  for (const args of shapes) {
+    const r = await run(...args);
+    assert.equal(r.code, 2, JSON.stringify(args) + " got " + r.code);
+    assert.match(r.err, /usage/i);
+  }
+  assert.equal(existsSync(marker), false);
+  assert.equal(w.calls().length, 0);
+});
+
+test("F6: the wrapper given one real path starts the configured Muse with the fixed arguments", async () => {
+  const w = world();
+  const plan = join(w.repo, "docs", "plans", "a.md");
+  const c = spawn(process.execPath, [HELPER, "--muse-lifeline", plan], {
+    env: { ...process.env, MITO_MUSE_BUN: process.execPath, MITO_MUSE: w.muse },
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  children.add(c);
+  try {
+    assert.ok(await wait(() => w.calls().length === 1));
+    assert.deepEqual(w.calls()[0].argv, [
+      "open",
+      plan,
+      "--json",
+      "--print-url",
+      "--timeout",
+      "1800",
+    ]);
+  } finally {
+    c.kill("SIGKILL");
+    if (w.calls()[0]) await gone(w.calls()[0].pid);
+  }
+});

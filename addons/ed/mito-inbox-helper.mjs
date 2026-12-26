@@ -41,6 +41,13 @@ const MUSE_MAX_RUNNING = 3;
 const MUSE_MAX_NUMBERS = 4000;
 const MUSE_URL = /^http:\/\/127\.0\.0\.1:\d+\/review\/[0-9a-f-]+$/;
 
+export function museArgv(muse, path) {
+  return [
+    muse.bun,
+    [muse.script, "open", path, "--json", "--print-url", "--timeout", MUSE_TIMEOUT],
+  ];
+}
+
 export function museFromEnv(env = process.env) {
   const number = (v, fallback) => (Number(v) > 0 ? Number(v) : fallback);
   return {
@@ -745,24 +752,18 @@ export function createDocs({
   const museStart = (path) => {
     const child = execFile(
       process.execPath,
-      [
-        museHelperFile,
-        LIFELINE,
-        muse.bun,
-        muse.script,
-        "open",
-        path,
-        "--json",
-        "--print-url",
-        "--timeout",
-        MUSE_TIMEOUT,
-      ],
-      { maxBuffer: 1024 * 1024, killSignal: "SIGKILL", detached: true },
+      [museHelperFile, LIFELINE, path],
+      {
+        maxBuffer: 1024 * 1024,
+        killSignal: "SIGKILL",
+        detached: true,
+        env: { ...process.env, MITO_MUSE_BUN: muse.bun, MITO_MUSE: muse.script },
+      },
       () => {
         if (running.get(path) === rec) running.delete(path);
       },
     );
-    const rec = { child, url: null, ready: null };
+    const rec = { child, url: null, ready: null, result: null };
     rec.ready = new Promise((resolve) => {
       let seen = "";
       const timer = setTimeout(() => finish(null), muse.urlWait);
@@ -800,18 +801,22 @@ export function createDocs({
       if (running.size >= MUSE_MAX_RUNNING) return { status: 429 };
       rec = museStart(path);
     }
-    const before = already ? null : identity(path);
-    const url = await rec.ready;
-    if (!url) return { status: 502 };
     if (!already) {
-      const now = museTarget(entry);
-      if (!before || now !== path || identity(path) !== before) {
-        museStop(rec);
-        if (running.get(path) === rec) running.delete(path);
-        return { status: 409 };
-      }
+      const before = identity(path);
+      rec.result = (async () => {
+        const url = await rec.ready;
+        if (!url) return { status: 502 };
+        const now = museTarget(entry);
+        if (!before || now !== path || identity(path) !== before) {
+          museStop(rec);
+          if (running.get(path) === rec) running.delete(path);
+          return { status: 409 };
+        }
+        return { status: 200, url };
+      })();
     }
-    return { status: 200, url, already };
+    const got = await rec.result;
+    return got.status === 200 ? { ...got, already } : got;
   };
 
   let snapFlight = null;
@@ -1006,7 +1011,22 @@ const isMain =
   process.argv[1] && import.meta.url === pathToFileURL(real(process.argv[1])).href;
 
 if (isMain && process.argv[2] === LIFELINE) {
-  const [bin, ...args] = process.argv.slice(3);
+  const given = process.argv.slice(3);
+  const target = given[0];
+  let valid = given.length === 1 && typeof target === "string" && isAbsolute(target);
+  if (valid)
+    try {
+      valid = real(target) === target;
+    } catch {
+      valid = false;
+    }
+  if (!valid) {
+    process.stderr.write(
+      "usage: " + LIFELINE + " <absolute real path of the plan file>\n",
+    );
+    process.exit(2);
+  }
+  const [bin, args] = museArgv(museFromEnv(), target);
   const kill = () => {
     child.kill("SIGKILL");
     try {
