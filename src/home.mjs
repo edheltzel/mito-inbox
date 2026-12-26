@@ -54,6 +54,7 @@ import { plansImpl } from "./ui/plans.mjs";
 import { switcherImpl } from "./ui/shell.mjs";
 import { migrateFold, missedFold } from "./grouping.mjs";
 import { groupKeysImpl } from "./ui/grouping.mjs";
+import { statusMenuImpl, statusRowImpl } from "./ui/status.mjs";
 import { todosImpl } from "./ui/todos.mjs";
 import { todoGroups } from "./todos.mjs";
 import { scopeImpl, threadsImpl } from "./ui/threads.mjs";
@@ -79,6 +80,39 @@ export default ({ h, hooks, icon, tokens }) =>
     const search = hooks.useRef(null),
       panel = hooks.useRef(null);
     const trigger = hooks.useRef(null);
+    const [statusAt, setStatusAt] = hooks.useState(null);
+    hooks.useEffect(() => {
+      if (!statusAt || !panel.current) return;
+      const home = panel.current,
+        doc = home.ownerDocument,
+        view = doc.defaultView;
+      const el = home.querySelector(".statusMenu");
+      if (!el) return;
+      el.style.maxHeight = Math.max(120, statusAt.y - 14) + "px";
+      el.style.left = "0px";
+      el.style.top = "0px";
+      const origin = el.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const left = Math.max(8, Math.min(statusAt.x, view.innerWidth - box.width - 8));
+      const top = Math.max(8, statusAt.y - 6 - box.height);
+      el.style.left = left - origin.left + "px";
+      el.style.top = top - origin.top + "px";
+      el.style.visibility = "visible";
+      el.querySelector("button")?.focus({ preventScroll: true });
+      const outside = (e) => !el.contains(e.target) && !e.target.closest?.(".navItemRow");
+      const dismiss = (e) => {
+        if (outside(e)) setStatusAt(null);
+      };
+      const resize = () => setStatusAt(null);
+      doc.addEventListener("pointerdown", dismiss, true);
+      doc.addEventListener("focusin", dismiss);
+      view.addEventListener("resize", resize);
+      return () => {
+        doc.removeEventListener("pointerdown", dismiss, true);
+        doc.removeEventListener("focusin", dismiss);
+        view.removeEventListener("resize", resize);
+      };
+    }, [statusAt]);
     const popover = [
       "filters",
       "sort",
@@ -974,6 +1008,7 @@ export default ({ h, hooks, icon, tokens }) =>
           back,
           clearPicks,
           closePopover,
+          closeStatus,
           compose,
           convos,
           folder,
@@ -991,6 +1026,7 @@ export default ({ h, hooks, icon, tokens }) =>
           search,
           selected,
           setOptions,
+          statusAt,
           threadFor,
           togglePick,
           trigger,
@@ -1238,6 +1274,53 @@ export default ({ h, hooks, icon, tokens }) =>
       create(true);
       edit(true);
     }
+    const statusOn = !!status.data?.enabled;
+    const statusPlace = places.length === 1 ? places[0] : null;
+    function closeStatus() {
+      setStatusAt(null);
+      document.activeElement?.closest?.(".statusMenu") &&
+        panel.current?.querySelector('.navItemRow [aria-expanded="true"]')?.focus();
+    }
+    async function sendStatus(words) {
+      setStatusAt(null);
+      if (popup === "nav") menu(null);
+      let sent = false;
+      try {
+        sent = await intent("status", { text: words });
+      } catch {}
+      tell({
+        text: sent ? words + " sent to " + cfg.agent + "." : "Could not send. Try again.",
+      });
+    }
+    const statusRow = (sheet) =>
+      statusRowImpl(() => ({
+        agent: cfg.agent,
+        button,
+        expanded: !!statusAt && !!statusAt.sheet === sheet,
+        h,
+        icon,
+        send: sendStatus,
+        toggle: (e) => {
+          if (statusAt) return setStatusAt(null);
+          const at = (
+            e.currentTarget.closest(".navItemRow") || e.currentTarget
+          ).getBoundingClientRect();
+          setStatusAt({ x: at.left, y: at.top, sheet });
+        },
+      }));
+    const statusMenu = () =>
+      statusAt && statusOn
+        ? statusMenuImpl(() => ({
+            button,
+            h,
+            icon,
+            place: statusPlace
+              ? { name: statusPlace, label: labelOf(statusPlace) }
+              : null,
+            projects: activeProjects,
+            send: sendStatus,
+          }))
+        : null;
     const nav = (name, symbol, index, n, pressed, click, note) =>
       button(
         {
@@ -1449,6 +1532,7 @@ export default ({ h, hooks, icon, tokens }) =>
       h(
         "div",
         { className: "footNav" },
+        statusOn && statusRow(sheet),
         cfg.rules && nav("Decisions", "diamond", 1, rules.filter(ruleUnread).length),
         nav("Settings", "sliders-horizontal", 2),
       ),
@@ -2087,6 +2171,7 @@ export default ({ h, hooks, icon, tokens }) =>
             threads,
             reading && detail(),
           ),
+          statusMenu(),
         ),
       ),
     );

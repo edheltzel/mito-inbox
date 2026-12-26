@@ -543,7 +543,7 @@
   left: 0;
   top: calc(var(--hit) + 6px);
   width: min(100%, 320px);
-  max-height: min(70vh, 520px);
+  max-height: min(82vh, 640px);
   overflow: auto;
   z-index: 3;
   display: flex;
@@ -577,6 +577,10 @@
 }
 .home .navSheet .treeHead {
   flex-direction: row;
+}
+.home .navSheet .projectList {
+  flex: none;
+  overflow: visible;
 }
 .home:focus,
 .home:focus-visible {
@@ -874,4 +878,55 @@
 .home .pastAnswer {
   padding: 0 8px 6px;
   overflow-wrap: anywhere;
+}
+.home nav .footNav .navItemRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.home nav .footNav .navItemRow .nav {
+  flex: 1;
+}
+.home nav .footNav .navItemRow .more {
+  flex: none;
+  width: var(--hit);
+  min-height: 30px;
+  height: 30px;
+  justify-content: center;
+  padding: 0;
+  color: var(--dim);
+}
+.home nav .footNav .navItemRow .more svg {
+  width: 14px;
+  height: 14px;
+}
+.home .navSheet .footNav .navItemRow .more {
+  width: var(--hit);
+}
+.home .statusMenu {
+  position: fixed;
+  visibility: hidden;
+  z-index: 9;
+  width: min(240px, calc(100vw - 16px));
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+}
+.home .statusMenu .gap {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.home .statusMenu .menuLabel {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dim);
+  padding: 6px 8px 2px;
+}
+.home .statusMenu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+  width: 100%;
 }
