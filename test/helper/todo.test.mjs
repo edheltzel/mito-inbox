@@ -378,7 +378,9 @@ test("reads: a snapshot makes exactly one global read, with Personal built from 
   const s = await read(w);
   assert.equal(s.error, undefined);
   assert.equal(s.personal, 2);
-  const globals = w.calls().filter((c) => c.ev === "start" && c.cwd === w.home && c.args[1] === "ls");
+  const globals = w
+    .calls()
+    .filter((c) => c.ev === "start" && c.cwd === w.home && c.args[1] === "ls");
   assert.equal(globals.length, 1);
 });
 
@@ -402,7 +404,9 @@ test("reads: routes run 6 at a time", async () => {
   });
   assert.equal(peak, 6);
   assert.equal(firstEnd, 6, "the first reply comes only after all six started");
-  const seventh = events.map((c, i) => (c.ev === "start" ? i : -1)).filter((i) => i >= 0)[6];
+  const seventh = events
+    .map((c, i) => (c.ev === "start" ? i : -1))
+    .filter((i) => i >= 0)[6];
   assert.ok(seventh > firstEnd, "the seventh route starts only after a slot is freed");
 });
 
@@ -713,7 +717,8 @@ test("server: no todo route unless todo is named", async () => {
 });
 
 const demoFolder = (w) => join(w.root, "repos", "Demo");
-const personalCount = (snap, raw) => snap.items.filter((i) => !i.route && i.raw === raw).length;
+const personalCount = (snap, raw) =>
+  snap.items.filter((i) => !i.route && i.raw === raw).length;
 
 test("U12-01: a todo.txt swapped for a link into HOME before launch is refused, Personal is not duplicated", async () => {
   const w = world();
@@ -770,7 +775,11 @@ test("U12-02: todo.txt moved before the ls launch is refused and never recreated
   });
   assert.ok(snap.routes[0].error, "route carries an error");
   assert.equal(snap.items.filter((i) => i.route).length, 0);
-  assert.equal(existsSync(join(folder, "todo.txt")), false, "the missing path stays absent");
+  assert.equal(
+    existsSync(join(folder, "todo.txt")),
+    false,
+    "the missing path stays absent",
+  );
   assert.deepEqual(snap.created, []);
   assert.equal(w.calls().filter((c) => c.cwd === folder).length, 0);
 });
@@ -784,10 +793,17 @@ test("U12-02: todo.txt moved before the lsa launch is refused, never recreated, 
         renameSync(join(folder, "todo.txt"), join(folder, "moved.txt"));
     },
   });
-  assert.equal(existsSync(join(folder, "todo.txt")), false, "the missing path stays absent");
+  assert.equal(
+    existsSync(join(folder, "todo.txt")),
+    false,
+    "the missing path stays absent",
+  );
   assert.ok(snap.routes[0].error, "route carries an error");
   assert.equal(snap.items.filter((i) => i.route).length, 0);
-  assert.equal(w.calls().filter((c) => c.cwd === folder && c.args[1] === "lsa").length, 0);
+  assert.equal(
+    w.calls().filter((c) => c.cwd === folder && c.args[1] === "lsa").length,
+    0,
+  );
 });
 
 test("U12-02: todo.txt swapped while tuxedo runs discards the result", async () => {
@@ -826,11 +842,16 @@ test("U12-04: a project's own @route row is neither counted nor indexed", async 
   assert.equal(snap.items.filter((i) => i.route).length, 1);
   const item = snap.items.find((i) => i.raw.includes("dep:n"));
   assert.equal(item.status, "blocked");
-  assert.ok(item.reason.includes("n (unknown)") && item.reason.includes("q (unknown)"), item.reason);
+  assert.ok(
+    item.reason.includes("n (unknown)") && item.reason.includes("q (unknown)"),
+    item.reason,
+  );
 });
 
 test("U12-05: a tab before dep: still counts", async () => {
-  const item = await one("2026-12-01 a +d\tdep:s", { more: ["2026-11-01 s holder +d id:s"] });
+  const item = await one("2026-12-01 a +d\tdep:s", {
+    more: ["2026-11-01 s holder +d id:s"],
+  });
   assert.equal(item.status, "blocked");
   assert.deepEqual(item.deps, ["s"]);
 });
@@ -838,11 +859,17 @@ test("U12-05: a tab before dep: still counts", async () => {
 test("U12-06: a burst of five refreshes shares one read", async () => {
   const w = world();
   w.project("Demo", ["2026-12-01 a +demo dep:ghost"]);
-  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+  const feed = createTodoFeed({
+    home: w.home,
+    tuxedo: w.standin,
+    now: () => NOON,
+    timeZone: NY,
+  });
   const snaps = await Promise.all([1, 2, 3, 4, 5].map(() => feed.refresh()));
   assert.ok(snaps.every((s) => s === snaps[0]));
   const calls = w.calls().filter((c) => c.ev === "start");
-  const per = (cwd, verb) => calls.filter((c) => c.cwd === cwd && c.args[1] === verb).length;
+  const per = (cwd, verb) =>
+    calls.filter((c) => c.cwd === cwd && c.args[1] === verb).length;
   assert.equal(per(w.home, "ls"), 1);
   assert.equal(per(demoFolder(w), "ls"), 1);
   assert.ok(per(w.home, "lsa") <= 1);
@@ -854,7 +881,9 @@ test("U12-06: a burst of five refreshes shares one read", async () => {
 const rawGet = (port, lines) =>
   new Promise((resolve, reject) => {
     const sock = connect(port, "127.0.0.1", () =>
-      sock.write("GET /todo HTTP/1.1\r\n" + lines.join("\r\n") + "\r\nConnection: close\r\n\r\n"),
+      sock.write(
+        "GET /todo HTTP/1.1\r\n" + lines.join("\r\n") + "\r\nConnection: close\r\n\r\n",
+      ),
     );
     let body = "";
     sock.on("data", (c) => (body += c));
@@ -872,12 +901,19 @@ test("server U12-07/08: one exact Host, no fetch metadata, hardening headers on 
     assert.equal(await rawGet(port, [host, "Host: evil.test"]), 403);
     assert.equal(await rawGet(port, [host, host]), 403);
     assert.equal(await rawGet(port, ["Host: evil.test", host]), 403);
-    for (const h of ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Dest: image", "Referer: http://x.test/"])
+    for (const h of [
+      "Sec-Fetch-Site: cross-site",
+      "Sec-Fetch-Dest: image",
+      "Referer: http://x.test/",
+    ])
       assert.equal(await rawGet(port, [host, h]), 403, h);
     assert.equal(await rawGet(port, [host, "Sec-Fetch-Mode: cors"]), 200);
     const ok = await get(port, "/todo");
     assert.equal(ok.headers["x-frame-options"], "DENY");
-    assert.equal(ok.headers["content-security-policy"], "frame-ancestors 'none'; default-src 'none'");
+    assert.equal(
+      ok.headers["content-security-policy"],
+      "frame-ancestors 'none'; default-src 'none'",
+    );
     assert.equal(ok.headers["cache-control"], "no-store");
   } finally {
     child.kill();
@@ -927,22 +963,34 @@ test("U12-13: the sid carries a CRC-32 and the length; an equal-length corrupted
   const a = pack(bigSnapshot(40, 200));
   const sid = a[0].text.split(":")[5];
   assert.match(sid, /^[0-9a-f]{12}$/);
-  const body = (c) => Object.keys(c).filter((k) => /^p\d+$/.test(k)).sort((x, y) => x.slice(1) - y.slice(1)).map((k) => c[k]).join("");
+  const body = (c) =>
+    Object.keys(c)
+      .filter((k) => /^p\d+$/.test(k))
+      .sort((x, y) => x.slice(1) - y.slice(1))
+      .map((k) => c[k])
+      .join("");
   const encoded = a.map(body).join("");
   assert.equal(parseInt(sid.slice(8), 16), encoded.length & 0xffff);
   assert.equal(parseInt(sid.slice(0, 8), 16), crc32Of(encoded));
   assert.equal(unpack(a).items.length, 40);
   const flip = (ch) => (ch === "A" ? "B" : "A");
-  const bad = a.map((c, i) => (i === 1 ? { ...c, p0: flip(c.p0[0]) + c.p0.slice(1) } : c));
+  const bad = a.map((c, i) =>
+    i === 1 ? { ...c, p0: flip(c.p0[0]) + c.p0.slice(1) } : c,
+  );
   assert.equal(body(bad[1]).length, body(a[1]).length);
   assert.throws(() => unpack(bad), /inconsistent/);
-  const swapped = a.map((c) => ({ ...c, text: c.text.replace(sid, sid.slice(0, 8) + "0000") }));
+  const swapped = a.map((c) => ({
+    ...c,
+    text: c.text.replace(sid, sid.slice(0, 8) + "0000"),
+  }));
   assert.throws(() => unpack(swapped), /inconsistent/);
 });
 
 test("U12-12: a route with a tab before todo: is read", async () => {
   const w = world();
-  const folder = w.list(join(w.root, "repos", "Tabbed"), ["2026-12-01 tabbed task +tabbed"]);
+  const folder = w.list(join(w.root, "repos", "Tabbed"), [
+    "2026-12-01 tabbed task +tabbed",
+  ]);
   w.addGlobal("2026-11-01 Tabbed +tabbed @route\ttodo:" + join(folder, "todo.txt"));
   const snap = await read(w);
   assert.equal(snap.skipped.length, 0);
@@ -968,7 +1016,11 @@ test("U12-03: an lsa envelope that is not ok:true action:listall rejects the sna
         done: [parse("x 2026-11-20 2026-11-01 archive +demo id:y", 1)],
       }),
     );
-    assert.deepEqual(await read(w), { error: "tuxedo output changed" }, JSON.stringify(envelope));
+    assert.deepEqual(
+      await read(w),
+      { error: "tuxedo output changed" },
+      JSON.stringify(envelope),
+    );
   }
 });
 
@@ -1038,7 +1090,10 @@ test("U12-16: a silent sandbox refusal at the archive lookup stops the snapshot"
   const w = world();
   w.project("Demo", ["2026-12-01 Wait dep:old +demo"]);
   const refuse = join(w.bin, "refuse-lsa");
-  writeFileSync(refuse, '#!/bin/sh\ncase "$*" in *lsa*) exit 71;; esac\nshift 2\nexec "$@"\n');
+  writeFileSync(
+    refuse,
+    '#!/bin/sh\ncase "$*" in *lsa*) exit 71;; esac\nshift 2\nexec "$@"\n',
+  );
   chmodSync(refuse, 0o755);
   injectSandbox(refuse);
   try {
@@ -1053,7 +1108,10 @@ test("U12-16: a project ls the sandbox silently refuses is a read-only error on 
   const w = world();
   w.project("Demo", ["2026-12-01 Plain +demo"]);
   const refuse = join(w.bin, "refuse-project");
-  writeFileSync(refuse, '#!/bin/sh\ncase "$PWD" in */repos/*) exit 71;; esac\nshift 2\nexec "$@"\n');
+  writeFileSync(
+    refuse,
+    '#!/bin/sh\ncase "$PWD" in */repos/*) exit 71;; esac\nshift 2\nexec "$@"\n',
+  );
   chmodSync(refuse, 0o755);
   injectSandbox(refuse);
   try {
@@ -1105,19 +1163,25 @@ for (const [name, body, timeout, message] of [
   ["exit 71 after the sentinel", "exit 71", 0, "tuxedo failed"],
   ["a timeout", "exec sleep 60", 1500, "tuxedo timed out"],
 ]) {
-  test("U12-17: the home archive lookup failing with " + name + " fails the snapshot", async () => {
-    const snap = await archiveFailure("home", body, timeout);
-    assert.deepEqual({ error: snap.error }, { error: message });
-    assert.equal(snap.items, undefined);
-  });
+  test(
+    "U12-17: the home archive lookup failing with " + name + " fails the snapshot",
+    async () => {
+      const snap = await archiveFailure("home", body, timeout);
+      assert.deepEqual({ error: snap.error }, { error: message });
+      assert.equal(snap.items, undefined);
+    },
+  );
 
-  test("U12-17: a project archive lookup failing with " + name + " is that route's error", async () => {
-    const snap = await archiveFailure("project", body, timeout);
-    assert.equal(snap.error, undefined);
-    assert.equal(snap.routes[0].error, message);
-    assert.equal(snap.items.filter((i) => i.route).length, 0);
-    assert.equal(snap.items.find((i) => i.raw.includes("Task")).status, "ready");
-  });
+  test(
+    "U12-17: a project archive lookup failing with " + name + " is that route's error",
+    async () => {
+      const snap = await archiveFailure("project", body, timeout);
+      assert.equal(snap.error, undefined);
+      assert.equal(snap.routes[0].error, message);
+      assert.equal(snap.items.filter((i) => i.route).length, 0);
+      assert.equal(snap.items.find((i) => i.raw.includes("Task")).status, "ready");
+    },
+  );
 }
 
 test("U12-18: a task note gets a key from its task id and opens the right file in the docs snapshot", async () => {
@@ -1144,8 +1208,17 @@ test("U12-18: a task note gets a key from its task id and opens the right file i
   const jump = jumpFor({ data: shown }, byId("t1").noteKey, "docs/plans/b.md");
   assert.equal(jump.text, "# plan b\n");
   assert.equal(jumpFor({ data: shown }, byId("t3").noteKey, "x"), null);
-  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY, keyFor: docs.keyFor });
-  assert.equal((await feed.refresh()).items.find((i) => i.id === "t1").noteKey, docs.keyFor("t1"));
+  const feed = createTodoFeed({
+    home: w.home,
+    tuxedo: w.standin,
+    now: () => NOON,
+    timeZone: NY,
+    keyFor: docs.keyFor,
+  });
+  assert.equal(
+    (await feed.refresh()).items.find((i) => i.id === "t1").noteKey,
+    docs.keyFor("t1"),
+  );
 });
 
 test("U12-19: with todo and docs on, GET /docs opens a task note from the todo feed", async () => {
@@ -1179,7 +1252,9 @@ test("U12-19: docs alone still serves /docs without notes", async () => {
 test("U12-21: Personal and a project sharing an id get no key and open no file", async () => {
   const w = world();
   w.addGlobal("2026-12-01 Personal id:same note:docs/plans/a.md");
-  const folder = w.project("Demo", ["2026-12-01 Project +demo id:same note:docs/plans/b.md"]);
+  const folder = w.project("Demo", [
+    "2026-12-01 Project +demo id:same note:docs/plans/b.md",
+  ]);
   mkdirSync(join(folder, "docs", "plans"), { recursive: true });
   writeFileSync(join(folder, "docs", "plans", "a.md"), "# a\n");
   writeFileSync(join(folder, "docs", "plans", "b.md"), "# b\n");
@@ -1211,8 +1286,13 @@ const httpTodo = async (w, env = {}) => {
 
 test("U12-21: two routed projects sharing an id get no key over HTTP", async () => {
   const w = world();
-  for (const [name, body] of [["Demo", "# Demo\n"], ["Other", "# Other\n"]]) {
-    const folder = w.project(name, ["2026-12-01 Task +" + name.toLowerCase() + " id:twice note:docs/plans/a.md"]);
+  for (const [name, body] of [
+    ["Demo", "# Demo\n"],
+    ["Other", "# Other\n"],
+  ]) {
+    const folder = w.project(name, [
+      "2026-12-01 Task +" + name.toLowerCase() + " id:twice note:docs/plans/a.md",
+    ]);
     mkdirSync(join(folder, "docs", "plans"), { recursive: true });
     writeFileSync(join(folder, "docs", "plans", "a.md"), body);
   }
@@ -1225,7 +1305,9 @@ test("U12-21: two routed projects sharing an id get no key over HTTP", async () 
 test("U12-21: a Personal row without a note and a project row with one sharing an id get no key over HTTP", async () => {
   const w = world();
   w.addGlobal("2026-12-01 Personal id:plain");
-  const folder = w.project("Demo", ["2026-12-01 Task +demo id:plain note:docs/plans/a.md"]);
+  const folder = w.project("Demo", [
+    "2026-12-01 Task +demo id:plain note:docs/plans/a.md",
+  ]);
   mkdirSync(join(folder, "docs", "plans"), { recursive: true });
   writeFileSync(join(folder, "docs", "plans", "a.md"), "# Demo\n");
   const snap = await httpTodo(w);
@@ -1234,7 +1316,9 @@ test("U12-21: a Personal row without a note and a project row with one sharing a
 
 test("U12-21: a unique routed id still gets a key over HTTP", async () => {
   const w = world();
-  const folder = w.project("Demo", ["2026-12-01 Task +demo id:solo note:docs/plans/a.md"]);
+  const folder = w.project("Demo", [
+    "2026-12-01 Task +demo id:solo note:docs/plans/a.md",
+  ]);
   mkdirSync(join(folder, "docs", "plans"), { recursive: true });
   writeFileSync(join(folder, "docs", "plans", "a.md"), "# Demo\n");
   const snap = await httpTodo(w);
@@ -1251,7 +1335,12 @@ test("U12-20: root, Windows and UNC notes show as an outside last segment on dec
   ]);
   const snap = await httpTodo(w);
   const by = (id) => snap.items.find((i) => i.id === id);
-  for (const [id, note] of [["r", "…/"], ["w", "…/Résumé.md"], ["f", "…/x.md"], ["u", "…/Plan.md"]]) {
+  for (const [id, note] of [
+    ["r", "…/"],
+    ["w", "…/Résumé.md"],
+    ["f", "…/x.md"],
+    ["u", "…/Plan.md"],
+  ]) {
     assert.equal(by(id).note, note, id);
     assert.equal(by(id).noteOutside, true, id);
     assert.ok(by(id).raw.endsWith("note:" + note), by(id).raw);
@@ -1395,7 +1484,10 @@ test("U12-20: a route id survives a helper restart, differs per folder, and the 
     try {
       const res = await get(port, "/todo");
       const snap = unpack(JSON.parse(res.body));
-      return { body: res.body, routes: Object.fromEntries(snap.routes.map((r) => [r.name, r.id])) };
+      return {
+        body: res.body,
+        routes: Object.fromEntries(snap.routes.map((r) => [r.name, r.id])),
+      };
     } finally {
       child.kill();
       await new Promise((r) => child.once("exit", r));
@@ -1590,7 +1682,11 @@ test("U12-20/24: URL tokens are kept whole; invalid scheme prefixes are scrubbed
   ]);
   const snap = await httpTodo(w);
   const by = (id) => snap.items.find((i) => i.id === id);
-  for (const [id, url] of [["c", comma], ["p", plain], ["q", query]]) {
+  for (const [id, url] of [
+    ["c", comma],
+    ["p", plain],
+    ["q", query],
+  ]) {
     const i = by(id);
     assert.equal(i.note, url, id);
     assert.equal(i.report, url, id);
@@ -1646,7 +1742,10 @@ test("U12-23: a symlinked state folder is rejected through link/ and link/., on 
 test("U12-23: special mode bits on the state folder or key file are rejected", async () => {
   const w = world();
   w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
-  for (const [dirMode, fileMode] of [[0o1700, 0o600], [0o700, 0o1600]]) {
+  for (const [dirMode, fileMode] of [
+    [0o1700, 0o600],
+    [0o700, 0o1600],
+  ]) {
     const dir = join(w.root, "m" + dirMode.toString(8) + fileMode.toString(8));
     const known = await stateIds(w, dir);
     assert.equal(await stateIds(w, dir), known);
@@ -1654,7 +1753,11 @@ test("U12-23: special mode bits on the state folder or key file are rejected", a
     chmodSync(join(dir, "route.key"), fileMode);
     assert.equal(lstatSync(dir).mode & 0o7777, dirMode);
     assert.equal(lstatSync(join(dir, "route.key")).mode & 0o7777, fileMode);
-    assert.notEqual(await stateIds(w, dir), known, dirMode.toString(8) + "/" + fileMode.toString(8));
+    assert.notEqual(
+      await stateIds(w, dir),
+      known,
+      dirMode.toString(8) + "/" + fileMode.toString(8),
+    );
   }
 });
 
@@ -1732,7 +1835,9 @@ test("U12-25: file URL query and fragment never carry a path", async () => {
     const { w, folder } = demoWorld();
     const t = tail.replace("HOME", w.home);
     const url = "file://" + folder + "/a.md" + t;
-    w.list(folder, ["2026-12-01 N +demo id:n note:" + url + " report:" + url + " pr:" + url]);
+    w.list(folder, [
+      "2026-12-01 N +demo id:n note:" + url + " report:" + url + " pr:" + url,
+    ]);
     const snap = await read(w);
     const i = snap.items.find((x) => x.id === "n");
     for (const v of [i.note, i.report, i.pr]) assert.equal(v, "a.md", tail);
@@ -1797,7 +1902,9 @@ test("U12-29: allowlisted URLs survive byte for byte, also with punctuation", as
   const { w, folder } = demoWorld();
   const mail = "mailto:a@e.test?body=/hello/world";
   const par = "(https://e.test/a,//b/c)";
-  w.list(folder, ["2026-12-01 N +demo id:n note:" + mail + " " + par + " see " + mail + "."]);
+  w.list(folder, [
+    "2026-12-01 N +demo id:n note:" + mail + " " + par + " see " + mail + ".",
+  ]);
   const snap = await read(w);
   const i = snap.items.find((x) => x.id === "n");
   assert.equal(i.note, mail);
@@ -1862,8 +1969,17 @@ test("U12-31: every token kind and path form leaves no path, raw agrees with fie
   for (const kind of KINDS)
     for (const [wi, wrap] of WRAPS.entries())
       for (const form of [...FORMS(w, folder), ...KEEP])
-        combos.push({ kind, wi, form, keep: KEEP.includes(form), token: wrap(kind + form) });
-  w.list(folder, combos.map((c, i) => "2026-12-01 T" + i + " +demo " + c.token));
+        combos.push({
+          kind,
+          wi,
+          form,
+          keep: KEEP.includes(form),
+          token: wrap(kind + form),
+        });
+  w.list(
+    folder,
+    combos.map((c, i) => "2026-12-01 T" + i + " +demo " + c.token),
+  );
   const snap = await read(w);
   assert.equal(snap.error, undefined);
   for (const s of strings(snap)) {
@@ -1887,4 +2003,72 @@ test("U12-31: every token kind and path form leaves no path, raw agrees with fie
     if (c.kind === "@") assert.ok(item.contexts.includes(got.slice(1)), label);
     if (c.kind === "") assert.ok(!c.keep || got === c.form, label);
   });
+});
+
+const bigToken = (unit, n) => unit.repeat(n) + "x";
+const BIG = [
+  ["periods", ".", 65536],
+  ["plus signs", "+", 65536],
+  ["at signs", "@", 65536],
+  ["a: runs", "a:", 32768],
+  ["slashes", "/", 65536],
+  ["percent signs", "%", 65536],
+];
+
+for (const [name, unit, n] of BIG) {
+  test(
+    "U12-37/38: a 64 KiB token of " + name + " refreshes the whole feed in under 200 ms",
+    async () => {
+      const { w, folder } = demoWorld();
+      const normal = "2026-12-01 Normal +demo id:ok";
+      w.list(folder, [normal, "2026-12-01 T warm"]);
+      const feed = createTodoFeed({
+        home: w.home,
+        tuxedo: w.standin,
+        now: () => NOON,
+        timeZone: NY,
+      });
+      await feed.refresh();
+      w.list(folder, [normal, "2026-12-01 T " + bigToken(unit, n)]);
+      const start = performance.now();
+      const snap = unpack(pack(await feed.refresh()));
+      const ms = performance.now() - start;
+      assert.equal(snap.error, undefined);
+      assert.equal(snap.items.length, 2);
+      assert.ok(ms < 200, name + " took " + Math.round(ms) + " ms");
+    },
+  );
+}
+
+test("U12-34: path ids count scopes by the original id, not the display form", async () => {
+  const w = world();
+  const demo = w.project("Demo", ["placeholder"]);
+  const other = w.project("Other", ["placeholder"]);
+  w.list(demo, ["2026-12-01 A +demo id:" + demo + "/same note:p.md"]);
+  w.list(other, ["2026-12-01 B +other id:" + demo + "/same note:q.md"]);
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  const shared = snap.items.filter((i) => i.route);
+  assert.equal(shared.length, 2);
+  assert.ok(
+    shared.every((i) => i.noteKey === null),
+    JSON.stringify(shared.map((i) => i.id)),
+  );
+  assert.deepEqual(noteRequests(snap), []);
+});
+
+test("U12-34: distinct outside path ids that display alike keep their keys", async () => {
+  const w = world();
+  const demo = w.project("Demo", ["2026-12-01 A +demo id:/srv/a/task note:p.md"]);
+  const other = w.project("Other", ["2026-12-01 B +other id:/srv/b/task note:q.md"]);
+  const docs = createDocs({ home: w.home, tuxedo: w.standin });
+  const snap = await read(w, { keyFor: docs.keyFor });
+  const rows = snap.items.filter((i) => i.route);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map((i) => i.id),
+    ["…/task", "…/task"],
+  );
+  assert.equal(rows[0].noteKey, docs.keyFor("/srv/a/task"));
+  assert.equal(rows[1].noteKey, docs.keyFor("/srv/b/task"));
 });
