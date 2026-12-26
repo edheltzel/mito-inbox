@@ -4,10 +4,6 @@ const VIEWS = [
   ["plans", "Plans", "map"],
   ["handoffs", "Handoffs", "arrow-right-left"],
 ];
-const LATER = {
-  plans: "Plans arrive in a later update of Mito Inbox.",
-  handoffs: "Handoffs arrive in a later update of Mito Inbox.",
-};
 
 export function switcherImpl(ctx) {
   const { h, icon, setState, view } = ctx();
@@ -30,9 +26,4 @@ export function switcherImpl(ctx) {
       ),
     ),
   );
-}
-
-export function laterImpl(ctx) {
-  const { h, view } = ctx();
-  return LATER[view] ? h("p", { className: "later", role: "status" }, LATER[view]) : null;
 }
