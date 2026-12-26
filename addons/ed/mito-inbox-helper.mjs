@@ -456,7 +456,58 @@ const byRank = (a, b) =>
   a.n - b.n ||
   a.order - b.order;
 
-export async function readTodos({
+const TODO_SECRET = randomBytes(32);
+const routeId = (folder) =>
+  createHmac("sha256", TODO_SECRET).update(folder).digest("hex").slice(0, 16);
+const PRIVATE = new WeakMap();
+const PATH_TOKEN = /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/)(?!\/)[^\s"'),;]+)/g;
+
+function homesOf(home) {
+  const homes = [resolve(home)];
+  try {
+    const here = real(home);
+    if (!homes.includes(here)) homes.push(here);
+  } catch {}
+  return homes;
+}
+
+const within = (root, path) => path === root || path.startsWith(root + sep);
+
+function showPath(path, folders, homes) {
+  const abs = resolve(path.startsWith("~/") ? join(homes[0], path.slice(2)) : path);
+  for (const folder of folders)
+    if (within(folder, abs))
+      return { text: relative(folder, abs) || ".", outside: false };
+  for (const root of homes)
+    if (within(root, abs)) return { text: "~/" + relative(root, abs), outside: false };
+  return { text: "…/" + basename(abs), outside: true };
+}
+
+function scrubText(text, folders, homes, found) {
+  return text.replace(PATH_TOKEN, (_, lead, path) => {
+    const shown = showPath(path, folders, homes);
+    if (found && shown.outside) found.outside = true;
+    return lead + shown.text;
+  });
+}
+
+function wire(value, homes) {
+  if (typeof value === "string") return scrubText(value, [], homes);
+  if (Array.isArray(value)) return value.map((v) => wire(v, homes));
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wire(v, homes)]));
+  return value;
+}
+
+export async function readTodos(options = {}) {
+  const snapshot = await readTodosPrivate(options);
+  const out = wire(snapshot, homesOf(options.home));
+  const requests = PRIVATE.get(snapshot);
+  if (requests) PRIVATE.set(out, requests);
+  return out;
+}
+
+async function readTodosPrivate({
   home,
   tuxedo,
   timeout = 2000,
@@ -555,17 +606,27 @@ export async function readTodos({
   const today = dayOf(now, timeZone);
   let order = 0;
   const items = [];
+  const homes = homesOf(home);
+  const origin = new Map();
   for (const { route, rows } of sources) {
-    const where = route && { tag: route.tag, name: route.name, folder: route.folder };
+    const rid = route && routeId(route.folder);
+    const where = route && { id: rid, tag: route.tag, name: route.name };
+    const folders = route ? [route.folder, resolve(route.folder)] : [];
     for (const row of rows) {
       const { status, reason } = judge(row, today, known);
       const id = rawTags(row.raw, "id")[0] ?? null;
-      const note = rawTags(row.raw, "note")[0] ?? null;
-      items.push({
-        key: (route ? route.folder : "home") + "#" + row.n,
+      const privateNote = rawTags(row.raw, "note")[0] ?? null;
+      const found = { outside: false };
+      const note = privateNote && scrubText(privateNote, folders, homes, found);
+      const tagged = (key) => {
+        const value = rawTags(row.raw, key)[0] ?? null;
+        return value && scrubText(value, folders, homes);
+      };
+      const item = {
+        key: (route ? rid : "home") + "#" + row.n,
         route: where,
         n: row.n,
-        raw: row.raw,
+        raw: scrubText(row.raw, folders, homes),
         done: row.done,
         priority: row.priority,
         created: row.created,
@@ -578,13 +639,16 @@ export async function readTodos({
         id,
         deps: rawTags(row.raw, "dep"),
         note,
+        noteOutside: found.outside,
         noteKey: route && note && id && keyFor ? keyFor(id) : null,
-        pr: rawTags(row.raw, "pr")[0] ?? null,
-        report: rawTags(row.raw, "report")[0] ?? null,
+        pr: tagged("pr"),
+        report: tagged("report"),
         status,
         reason,
         order: order++,
-      });
+      };
+      items.push(item);
+      if (route) origin.set(item, { folder: route.folder, note: privateNote });
     }
   }
   const scopes = new Map();
@@ -597,14 +661,18 @@ export async function readTodos({
   for (const item of items) if (scopes.get(item.id)?.size > 1) item.noteKey = null;
   items.sort(byRank);
   for (const item of items) delete item.order;
-  return {
+  const requests = items
+    .filter((item) => item.noteKey && origin.has(item))
+    .map((item) => ({ ref: item.id, ...origin.get(item) }))
+    .map(({ ref, folder, note }) => ({ ref, folder, path: note }));
+  const snapshot = {
     at: Number(now),
     today,
     items,
     routes: ran.map(({ route, rows, error }) => ({
+      id: routeId(route.folder),
       tag: route.tag,
       name: route.name,
-      folder: route.folder,
       count: rows ? rows.length : 0,
       open: rows ? rows.filter((r) => !r.done).length : 0,
       ...(error ? { error } : {}),
@@ -614,6 +682,8 @@ export async function readTodos({
     personal: sources[0].rows.length,
     total: items.length,
   };
+  PRIVATE.set(snapshot, requests);
+  return snapshot;
 }
 
 const BAD_CHUNKS = "snapshot chunks inconsistent";
@@ -702,9 +772,7 @@ export function createTodoFeed({
 }
 
 export function noteRequests(snapshot) {
-  return (snapshot?.items ?? [])
-    .filter((item) => item.noteKey && item.route)
-    .map((item) => ({ ref: item.id, folder: item.route.folder, path: item.note }));
+  return PRIVATE.get(snapshot) ?? [];
 }
 
 const inside = (root, path) => path.startsWith(root + sep);
