@@ -12,6 +12,7 @@ import {
   readSync,
   realpathSync,
   statSync,
+  existsSync,
 } from "node:fs";
 import {
   basename,
@@ -260,6 +261,430 @@ export async function readRoutes({ home, tuxedo, timeout = 2000 }) {
   return { routes, skipped, rows };
 }
 
+const POOL = 6;
+const CHANGED = "tuxedo output changed";
+
+function runList(tuxedo, dir, args, timeout) {
+  return new Promise((done) => {
+    execFile(
+      tuxedo,
+      args,
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          TODO_FILE: join(dir, "todo.txt"),
+          DONE_FILE: join(dir, "done.txt"),
+          TUXEDO_NO_UPDATE_CHECK: "1",
+        },
+        timeout,
+        killSignal: "SIGKILL",
+        maxBuffer: 32 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (!error) return done({ out: stdout });
+        if (error.code === "ENOENT") return done({ error: "tuxedo not found" });
+        done({ error: error.killed ? "tuxedo timed out" : "tuxedo failed" });
+      },
+    );
+  });
+}
+
+const clean = (r) => ({
+  ...r,
+  priority: r.priority ?? null,
+  created: r.created ?? null,
+  completed: r.completed ?? null,
+  due: r.due ?? null,
+  rec: r.rec ?? null,
+  t: r.t ?? null,
+  projects: r.projects ?? [],
+  contexts: r.contexts ?? [],
+});
+const validRows = (rows) => Array.isArray(rows) && rows.every(validRow);
+const cleaned = (rows) => (validRows(rows) ? rows.map(clean) : null);
+
+function parseRows(out) {
+  try {
+    const rows = JSON.parse(out);
+    return cleaned(rows);
+  } catch {
+    return null;
+  }
+}
+
+function parseListAll(out) {
+  try {
+    const data = JSON.parse(out);
+    if (!data) return null;
+    const todo = cleaned(data.todo);
+    const done = cleaned(data.done);
+    return todo && done ? { ...data, todo, done } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function pool(items, size, work) {
+  const out = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
+  return out;
+}
+
+const rawTags = (raw, key) =>
+  raw
+    .split(/\s+/)
+    .filter((w) => w.startsWith(key + ":") && w.length > key.length + 1)
+    .map((w) => w.slice(key.length + 1));
+
+const dayOf = (now, timeZone) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+
+function calendar(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value)
+    ? date
+    : null;
+}
+
+const iso = (date) => date.toISOString().slice(0, 10);
+
+function threshold(t, due) {
+  if (!t) return {};
+  const absolute = calendar(t);
+  if (absolute) return { date: iso(absolute) };
+  const offset = /^-(\d{1,4})([dbwmy])$/.exec(t);
+  if (!offset) return { label: "t: not understood" };
+  const base = calendar(due);
+  if (!base) return { label: "t: has no due date" };
+  const count = Number(offset[1]);
+  const day = base.getUTCDate();
+  const date = new Date(base);
+  switch (offset[2]) {
+    case "d":
+      date.setUTCDate(day - count);
+      break;
+    case "w":
+      date.setUTCDate(day - count * 7);
+      break;
+    case "b":
+      for (let left = count; left > 0;) {
+        date.setUTCDate(date.getUTCDate() - 1);
+        const weekday = date.getUTCDay();
+        if (weekday !== 0 && weekday !== 6) left--;
+      }
+      break;
+    default: {
+      const months = offset[2] === "y" ? count * 12 : count;
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() - months);
+      const last = new Date(
+        Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+      ).getUTCDate();
+      date.setUTCDate(Math.min(day, last));
+    }
+  }
+  return { date: iso(date) };
+}
+
+function judge(row, today, known) {
+  if (row.done) return { status: "done", reason: "" };
+  const held = threshold(row.t, row.due);
+  const needs = rawTags(row.raw, "dep").filter((id) => known.get(id) !== true);
+  if (row.contexts.includes("waiting")) return { status: "waiting", reason: "Waiting" };
+  if (held.date && held.date > today)
+    return { status: "later", reason: "From " + held.date };
+  if (needs.length)
+    return {
+      status: "blocked",
+      reason:
+        "Needs " +
+        [...new Set(needs)]
+          .map((id) => (known.has(id) ? id : id + " (unknown)"))
+          .join(", "),
+    };
+  return { status: "ready", reason: held.label || "" };
+}
+
+const leaf = (folder) => join(folder, "todo.txt");
+const idOf = (st) => st.dev + ":" + st.ino;
+const REFUSED = "todo.txt is not a plain file in its own folder";
+const MOVED = "todo.txt changed while it was read";
+const notRoute = (r) => !r.contexts.includes("route");
+
+function look(target) {
+  try {
+    const st = target.strict ? lstatSync(leaf(target.folder)) : statSync(leaf(target.folder));
+    if (!st.isFile()) return null;
+    return { id: idOf(st), size: st.size, born: st.birthtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+function admit(target, homeId) {
+  const here = look(target);
+  if (!here) return { reason: REFUSED };
+  if (target.strict) {
+    try {
+      if (!lstatSync(target.file).isFile()) return { reason: REFUSED };
+      if (idOf(statSync(target.folder)) === homeId)
+        return { reason: "project folder is the home folder" };
+    } catch {
+      return { reason: REFUSED };
+    }
+  }
+  return { here };
+}
+
+async function guarded(bin, target, verb, ctx) {
+  const gate = admit(target, ctx.homeId);
+  if (gate.reason) return { error: gate.reason };
+  if (ctx.base.get(target.folder) !== gate.here.id) return { error: MOVED };
+  ctx.hook?.(target);
+  const doneFile = join(target.folder, "done.txt");
+  const doneBefore = existsSync(doneFile);
+  const checked = Date.now();
+  const got = await runList(bin, target.folder, ["--json", verb], ctx.timeout);
+  if (!doneBefore && existsSync(doneFile)) ctx.created.push(doneFile);
+  const after = look(target);
+  if (!after || after.id !== gate.here.id) {
+    if (after && after.size === 0 && after.born >= checked - 1000)
+      ctx.created.push(leaf(target.folder));
+    return { error: MOVED };
+  }
+  return got;
+}
+
+const order3 = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+const byRank = (a, b) =>
+  Number(b.status === "ready") - Number(a.status === "ready") ||
+  order3(a.priority || "~", b.priority || "~") ||
+  order3(a.due || "~", b.due || "~") ||
+  (a.route?.name ?? "Personal").localeCompare(b.route?.name ?? "Personal") ||
+  a.n - b.n ||
+  a.order - b.order;
+
+export async function readTodos({
+  home,
+  tuxedo,
+  timeout = 2000,
+  now = Date.now(),
+  timeZone,
+  beforeLaunch,
+} = {}) {
+  const bin = tuxedo || findTuxedo();
+  if (!bin) return { error: "tuxedo not found" };
+  const read = await readRoutes({ home, tuxedo: bin, timeout });
+  if (read.error) return { error: read.error };
+  const globalRows = cleaned(read.rows);
+  if (!globalRows) return { error: CHANGED };
+
+  let homeId = null;
+  try {
+    homeId = idOf(statSync(home));
+  } catch {}
+  const ctx = { homeId, timeout, hook: beforeLaunch, created: [], base: new Map() };
+  const target = (route) => ({ folder: route.folder, file: route.file, strict: true });
+  const homeTarget = { folder: home, strict: false };
+  const homeBase = look(homeTarget);
+  if (homeBase) ctx.base.set(home, homeBase.id);
+  const refused = new Map();
+  for (const route of read.routes) {
+    const gate = admit(target(route), homeId);
+    if (gate.reason) refused.set(route, gate.reason);
+    else ctx.base.set(route.folder, gate.here.id);
+  }
+
+  const ran = await pool(read.routes, POOL, async (route) => {
+    if (refused.has(route)) return { route, error: refused.get(route) };
+    const got = await guarded(bin, target(route), "ls", ctx);
+    if (got.error) return { route, error: got.error };
+    const parsed = parseRows(got.out);
+    return parsed ? { route, rows: parsed.filter(notRoute) } : { route, changed: true };
+  });
+  if (ran.some((r) => r.changed)) return { error: CHANGED };
+
+  const sources = [
+    { route: null, rows: globalRows.filter((r) => !r.contexts.includes("route")) },
+    ...ran.filter((r) => r.rows),
+  ];
+  const known = new Map();
+  for (const { rows } of sources)
+    for (const row of rows)
+      for (const id of rawTags(row.raw, "id"))
+        if (!known.has(id)) known.set(id, row.done);
+
+  const wanted = new Set(
+    sources.flatMap(({ rows }) =>
+      rows.flatMap((r) => (r.done ? [] : rawTags(r.raw, "dep"))),
+    ),
+  );
+  const missing = [...wanted].filter((id) => !known.has(id));
+  if (missing.length) {
+    const lists = [homeTarget, ...ran.filter((r) => r.rows).map((r) => target(r.route))];
+    const all = await pool(lists, POOL, async (list) => {
+      const got = await guarded(bin, list, "lsa", ctx);
+      if (got.error) return null;
+      return parseListAll(got.out) ?? { changed: true };
+    });
+    if (all.some((data) => data?.changed)) return { error: CHANGED };
+    for (const data of all)
+      for (const row of data ? [...data.done, ...data.todo].filter(notRoute) : [])
+        for (const id of rawTags(row.raw, "id"))
+          if (missing.includes(id) && !known.has(id) && row.done) known.set(id, true);
+  }
+
+  const today = dayOf(now, timeZone);
+  let order = 0;
+  const items = [];
+  for (const { route, rows } of sources) {
+    const where = route && { tag: route.tag, name: route.name, folder: route.folder };
+    for (const row of rows) {
+      const { status, reason } = judge(row, today, known);
+      items.push({
+        key: (route ? route.folder : "home") + "#" + row.n,
+        route: where,
+        n: row.n,
+        raw: row.raw,
+        done: row.done,
+        priority: row.priority,
+        created: row.created,
+        completed: row.completed,
+        projects: row.projects,
+        contexts: row.contexts,
+        due: row.due,
+        rec: row.rec,
+        t: row.t,
+        id: rawTags(row.raw, "id")[0] ?? null,
+        deps: rawTags(row.raw, "dep"),
+        note: rawTags(row.raw, "note")[0] ?? null,
+        pr: rawTags(row.raw, "pr")[0] ?? null,
+        report: rawTags(row.raw, "report")[0] ?? null,
+        status,
+        reason,
+        order: order++,
+      });
+    }
+  }
+  items.sort(byRank);
+  for (const item of items) delete item.order;
+  return {
+    at: Number(now),
+    today,
+    items,
+    routes: ran.map(({ route, rows, error }) => ({
+      tag: route.tag,
+      name: route.name,
+      folder: route.folder,
+      count: rows ? rows.length : 0,
+      open: rows ? rows.filter((r) => !r.done).length : 0,
+      ...(error ? { error } : {}),
+    })),
+    skipped: read.skipped,
+    created: [...new Set(ctx.created)],
+    personal: sources[0].rows.length,
+    total: items.length,
+  };
+}
+
+const BAD_CHUNKS = "snapshot chunks inconsistent";
+
+export function pack(snapshot) {
+  const at = snapshot.at ?? Date.now();
+  let shown = snapshot;
+  let json = JSON.stringify(shown);
+  const size = Buffer.byteLength(json);
+  if (Math.ceil(size / 3) * 4 > MAX_CHUNKS * CHUNK) {
+    shown = { error: TOO_LARGE, at, size, limit: LIMIT };
+    json = JSON.stringify(shown);
+  }
+  const encoded = Buffer.from(json).toString("base64");
+  const parts = encoded.match(new RegExp(".{1," + CHUNK + "}", "g"));
+  const sid = randomBytes(6).toString("hex");
+  return parts.map((part, i) => ({
+    id: sid + "-" + i,
+    text: [at, i, parts.length, shown.items?.length ?? 0, encoded.length, sid].join(":"),
+    ...Object.fromEntries(
+      part
+        .match(new RegExp(".{1," + VALUE + "}", "g"))
+        .map((value, j) => ["p" + j, value]),
+    ),
+  }));
+}
+
+export function unpack(chunks) {
+  const heads = chunks.map((chunk) => {
+    const f = typeof chunk?.text === "string" ? chunk.text.split(":") : [];
+    const [at, i, total, items, length] = f.slice(0, 5).map(Number);
+    if (
+      f.length !== 6 ||
+      !/^[0-9a-f]{12}$/.test(f[5]) ||
+      ![at, i, total, items, length].every(Number.isInteger)
+    )
+      throw new Error(BAD_CHUNKS);
+    return { chunk, key: [at, total, items, length, f[5]].join(":"), i, total, length };
+  });
+  const first = heads[0];
+  if (
+    !first ||
+    heads.length !== first.total ||
+    heads.some((h) => h.key !== first.key) ||
+    new Set(heads.map((h) => h.i)).size !== heads.length ||
+    heads.some((h) => h.i < 0 || h.i >= first.total)
+  )
+    throw new Error(BAD_CHUNKS);
+  let encoded = "";
+  for (const { chunk } of [...heads].sort((x, y) => x.i - y.i))
+    for (let j = 0; chunk["p" + j] !== undefined; j++) encoded += chunk["p" + j];
+  if (encoded.length !== first.length) throw new Error(BAD_CHUNKS);
+  return JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+}
+
+export function createTodoFeed({
+  home,
+  tuxedo,
+  timeout,
+  now = () => Date.now(),
+  timeZone,
+} = {}) {
+  let snapshot = null;
+  let pending = null;
+  const read = async () => {
+    try {
+      snapshot = await readTodos({ home, tuxedo, timeout, now: now(), timeZone });
+    } catch {
+      snapshot = { error: "todo read failed", at: now() };
+    }
+    return snapshot;
+  };
+  const refresh = () => {
+    pending ??= read().finally(() => {
+      pending = null;
+    });
+    return pending;
+  };
+  return {
+    refresh,
+    current: () =>
+      snapshot && !pending ? Promise.resolve(snapshot) : (pending ?? refresh()),
+  };
+}
+
 const inside = (root, path) => path.startsWith(root + sep);
 
 function resolveRoot(folder) {
@@ -373,6 +798,7 @@ const MAX_CHUNKS = 400;
 const CHUNK = 3072;
 const VALUE = 192;
 const TOO_LARGE = "snapshot too large";
+const LIMIT = ((MAX_CHUNKS * CHUNK) / 4) * 3;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -1074,6 +1500,11 @@ if (isMain && process.argv[2] === LIFELINE) {
         if (error.code === "ESRCH") stop();
       }
     }, 2000).unref();
+    const feed = names.includes("todo") ? createTodoFeed({ home: process.env.HOME }) : null;
+    if (feed) {
+      feed.refresh();
+      setInterval(() => feed.refresh(), 15000);
+    }
 
   createServer(async (req, res) => {
     const send = (status, body = "") => {
@@ -1108,6 +1539,17 @@ if (isMain && process.argv[2] === LIFELINE) {
       if (req.method !== "GET") return send(405);
       if (!hostOk(req, port)) return send(403);
       if (crossSite(req)) return send(403);
+        if (feed && pathname === "/todo") {
+          const chunks = pack(
+            new URL(req.url, "http://127.0.0.1").searchParams.get("refresh") === "1"
+              ? await feed.refresh()
+              : await feed.current(),
+          );
+          res.writeHead(200, JSON_HEADERS);
+          res.write("[");
+          chunks.forEach((chunk, i) => res.write((i ? "," : "") + JSON.stringify(chunk)));
+          return res.end("]");
+        }
       if (docs && pathname === "/docs") return send(200, packDocs(await docs.snapshot()));
       const doc = docs && /^\/docs\/([A-Za-z0-9_-]{12,})$/.exec(pathname);
       if (doc) {
@@ -1116,9 +1558,7 @@ if (isMain && process.argv[2] === LIFELINE) {
           ? send(200, { name: got.name, text: got.text })
           : send(got.status);
       }
-      const name = routes[pathname.slice(1)];
-      if (!name || name === "docs" || !names.includes(name)) return send(404);
-      send(200, { stub: "U12 slot", add_on: name, items: [] });
+      send(404);
     } catch {
       send(500);
     }

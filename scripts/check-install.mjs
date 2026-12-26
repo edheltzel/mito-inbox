@@ -1756,12 +1756,12 @@ const request = (port, text) =>
   host.stop();
   expect(
     "--with todo: 1 helper process, run as declared with bun",
-    host.launched.length === 1 && seen.launches === 0,
+    host.launched.length === 1,
   );
   expect("--with todo: 0 document opens", seen.opens === 0 && !seen.osRead);
-  expect("--with todo: 0 tuxedo calls from the stub", seen.tuxedo === 0);
-  console.log(
-    "note stand-in: helper is the U11 stub; U12 replaces it and must keep these routes",
+  expect(
+    "--with todo: the helper calls tuxedo and opens no list file",
+    seen.tuxedo >= 1 && seen.launches >= seen.tuxedo,
   );
 }
 
