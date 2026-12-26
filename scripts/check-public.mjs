@@ -47,6 +47,7 @@ if (manifestText.includes("127.0.0.1"))
 for (const name of Object.keys(manifest.vars || {}))
   if (name.toUpperCase().startsWith("ED_"))
     problems.push("public manifest has Ed variable " + name);
+if ("build" in manifest) problems.push("public manifest has an Ed build field");
 for (const file of inputs)
   if (file === "src/ed.mjs" || file.startsWith("addons/"))
     problems.push("public build includes " + file);
@@ -59,6 +60,8 @@ for (const [label, text] of [
   for (const word of ["tuxedo", "Muse", "48792"])
     if (text.includes(word)) problems.push("public " + label + " contains " + word);
   if (/ed_addons/i.test(text)) problems.push("public " + label + " contains ED_ADDONS");
+  if (text.includes("mito-ed-build"))
+    problems.push("public " + label + " contains the Ed build marker");
   if (/--ed\b|--with\b/.test(text))
     problems.push("public " + label + " contains the --ed or --with install flags");
 }

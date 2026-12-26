@@ -76,22 +76,29 @@ export function replaceFiles(dir, files, overrides = {}) {
     }
   }
   const keep = failure && problems.length > 0;
+  const notes = [];
   if (!keep) {
     try {
       io.rmSync(scratch, { recursive: true, force: true });
     } catch (error) {
-      problems.push("could not remove " + scratch + ": " + error.message);
+      notes.push("could not remove " + scratch + ": " + error.message);
     }
   }
   if (failure)
     throw new Error(
-      failure.message +
-        (keep
-          ? "; restore failed (" +
-            problems.join("; ") +
-            "); the originals are kept in " +
-            aside
-          : ""),
+      [
+        failure.message,
+        ...(keep
+          ? [
+              "restore failed (" +
+                problems.join("; ") +
+                "); the originals are kept in " +
+                aside,
+            ]
+          : []),
+        ...notes,
+      ].join("; "),
       { cause: failure },
     );
+  if (notes.length) throw new Error("staged OK but " + notes.join("; "));
 }

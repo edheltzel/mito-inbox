@@ -1518,6 +1518,99 @@ const deep = (root) => {
   );
 }
 {
+  const stage = tmp("single-read");
+  await stageEd(stage);
+  const helperBytes = readFileSync(join(stage, "mito-inbox-helper.mjs"), "utf8");
+  const target = tmp("single-read-target");
+  let swapped = false;
+  let message = "";
+  try {
+    run(["--dir", target, "--ed", "--with", "todo"], {
+      edSource: stage,
+      hooks: {
+        at: (step) => {
+          if (step !== "sources-checked" || swapped) return;
+          swapped = true;
+          writeFileSync(
+            join(stage, "mito-inbox-helper.mjs"),
+            "// a different build swapped in\n// mito-ed-build: 0123456789abcdef\n",
+          );
+        },
+      },
+    });
+  } catch (error) {
+    message = error.message;
+  }
+  const installed = existsSync(join(target, "mito-inbox-helper.mjs"))
+    ? read(target, "mito-inbox-helper.mjs")
+    : null;
+  expect(
+    "a helper swapped in after the build check is never installed: the validated bytes go in, or the install stops",
+    swapped && (installed === helperBytes || (installed === null && message !== "")),
+  );
+}
+{
+  const { replaceFiles } = await import("./replace-files.mjs");
+  const files = () => [
+    ["mito-home.mjs", "NEW BUNDLE"],
+    ["manifest.json", "NEW MANIFEST"],
+  ];
+  const seed = () => {
+    const dir = tmp("cleanup-report");
+    writeFileSync(join(dir, "mito-home.mjs"), "OLD BUNDLE");
+    writeFileSync(join(dir, "manifest.json"), "OLD MANIFEST");
+    return dir;
+  };
+  const scratchBroken = (path, options) =>
+    /\.stage-[^/]*$/.test(String(path)) && options?.recursive;
+  const failingScratch = {
+    rmSync: (path, options) => {
+      if (scratchBroken(path, options))
+        throw Object.assign(new Error("injected EIO"), { code: "EIO" });
+      return rmSync(path, options);
+    },
+  };
+  const ok = seed();
+  let okMessage = "";
+  try {
+    replaceFiles(ok, files(), failingScratch);
+  } catch (error) {
+    okMessage = error.message;
+  }
+  const leftOk = readdirSync(ok).filter((n) => n.startsWith(".stage-"));
+  expect(
+    "a scratch folder that cannot be removed after a good staging is reported with its path",
+    /staged OK but could not remove/.test(okMessage) &&
+      leftOk.length === 1 &&
+      okMessage.includes(join(ok, leftOk[0])) &&
+      read(ok, "mito-home.mjs") === "NEW BUNDLE",
+  );
+  const rolled = seed();
+  let renames = 0;
+  let rolledMessage = "";
+  try {
+    replaceFiles(rolled, files(), {
+      ...failingScratch,
+      renameSync: (from, to) => {
+        if (++renames === 3) throw new Error("injected failure rename");
+        return renameSync(from, to);
+      },
+    });
+  } catch (error) {
+    rolledMessage = error.message;
+  }
+  const leftRolled = readdirSync(rolled).filter((n) => n.startsWith(".stage-"));
+  expect(
+    "after a successful rollback a scratch folder that cannot be removed is still reported with the original error",
+    /injected failure rename/.test(rolledMessage) &&
+      /could not remove/.test(rolledMessage) &&
+      leftRolled.length === 1 &&
+      rolledMessage.includes(join(rolled, leftRolled[0])) &&
+      read(rolled, "mito-home.mjs") === "OLD BUNDLE" &&
+      read(rolled, "manifest.json") === "OLD MANIFEST",
+  );
+}
+{
   const dir = tmp("roundtrip");
   install(dir, "--ed", "--with", "todo,docs,muse");
   install(dir);
@@ -1642,6 +1735,14 @@ for (const url of [
 expect(
   "check-public allows a public https pulse URL",
   guard(withUrl("https://example.com/a"), ""),
+);
+expect(
+  "check-public fails when the public manifest has a build field",
+  !guard({ ...pub, build: "518839f322f525ca" }, ""),
+);
+expect(
+  "check-public fails when the public bundle has the Ed build marker",
+  !guard(pub, "export default 1;\n// mito-ed-build: 518839f322f525ca\n"),
 );
 expect(
   "check-public fails on a URL it cannot parse",
