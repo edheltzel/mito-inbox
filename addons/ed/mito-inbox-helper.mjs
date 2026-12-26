@@ -617,7 +617,7 @@ export function pack(snapshot) {
   }
   const encoded = Buffer.from(json).toString("base64");
   const parts = encoded.match(new RegExp(".{1," + CHUNK + "}", "g"));
-  const sid = randomBytes(6).toString("hex");
+  const sid = checksum(encoded);
   return parts.map((part, i) => ({
     id: sid + "-" + i,
     text: [at, i, parts.length, shown.items?.length ?? 0, encoded.length, sid].join(":"),
@@ -639,7 +639,7 @@ export function unpack(chunks) {
       ![at, i, total, items, length].every(Number.isInteger)
     )
       throw new Error(BAD_CHUNKS);
-    return { chunk, key: [at, total, items, length, f[5]].join(":"), i, total, length };
+    return { chunk, key: [at, total, items, length, f[5]].join(":"), i, total, length, sid: f[5] };
   });
   const first = heads[0];
   if (
@@ -653,7 +653,8 @@ export function unpack(chunks) {
   let encoded = "";
   for (const { chunk } of [...heads].sort((x, y) => x.i - y.i))
     for (let j = 0; chunk["p" + j] !== undefined; j++) encoded += chunk["p" + j];
-  if (encoded.length !== first.length) throw new Error(BAD_CHUNKS);
+  if (encoded.length !== first.length || checksum(encoded) !== first.sid)
+    throw new Error(BAD_CHUNKS);
   return JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
 }
 
