@@ -33,6 +33,7 @@ import {
   packDocs,
   noteRequests,
 } from "../../addons/ed/mito-inbox-helper.mjs";
+import * as helper from "../../addons/ed/mito-inbox-helper.mjs";
 import { unpackChunks, jumpFor } from "../../addons/ed/docs-view.mjs";
 
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
@@ -89,9 +90,9 @@ else if (mode === "slow") setTimeout(() => { out(); log("end"); }, 120);
 else { out(); log("end"); }
 `;
 
-function world() {
+function world(homeName = "home") {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mito-todo-")));
-  const home = join(root, "home");
+  const home = join(root, homeName);
   const bin = join(root, "bin");
   mkdirSync(home);
   mkdirSync(bin);
@@ -1810,8 +1811,8 @@ const noteOf = async (w, value, extra = "") => {
   return snap.items.find((i) => i.id === "n");
 };
 
-const demoWorld = () => {
-  const w = world();
+const demoWorld = (homeName) => {
+  const w = world(homeName);
   const folder = join(w.root, "repos", "Demo");
   w.project("Demo", ["placeholder"]);
   return { w, folder };
@@ -2450,4 +2451,120 @@ test("U12-54: 17 nested keys keep their prefix before a shortened path", async (
   assert.equal(item.note, keys + "…/x");
   assert.equal(item.noteOutside, true);
   assert.ok(item.raw.endsWith("note:" + keys + "…/x"), item.raw);
+});
+
+const TIMED = [
+  ["repeated wrapped keys", "", "a:["],
+  ["128 file: keys then malformed escapes", "file:".repeat(128), "%FFx", "Éd home"],
+  // control: passes on parent
+  ["malformed escape then space", "", "%FF%20"],
+  // control: passes on parent
+  ["malformed escape then encoded slash", "", "%FF%2FZ"],
+  // control: passes on parent
+  ["tilde digit", "", "~1"],
+  // control: passes on parent
+  ["dot dot slash", "", "../"],
+  // control: passes on parent
+  ["malformed escapes", "", "%FFx"],
+  // control: passes on parent
+  ["note: then malformed escapes", "note:", "%FFx"],
+  // control: passes on parent
+  ["16 keys then malformed escapes", "a:".repeat(16), "%FFx"],
+  // control: passes on parent
+  ["8192 keys then malformed escapes", "a:".repeat(8192), "%FFx"],
+  // control: passes on parent
+  ["8192 keys then encoded slash", "a:".repeat(8192), "%FF%2FZ"],
+];
+
+for (const [name, prefix, unit, homeName] of TIMED) {
+  test("U12-56/57: 64 KiB of " + name + " stays under 200 ms", async () => {
+    const { w, folder } = demoWorld(homeName);
+    const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
+    await feed.refresh();
+    const token = (prefix + unit.repeat(65536)).slice(0, 65535) + "x";
+    let ms = Infinity;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " " + token]);
+      const start = performance.now();
+      const snap = unpack(pack(await feed.refresh()));
+      ms = Math.min(ms, performance.now() - start);
+      assert.equal(snap.items.length, 2);
+    }
+    assert.ok(ms < 200, name + " took " + Math.round(ms) + " ms");
+  });
+}
+
+test("U12-58: a fallback that still matches HOME collapses to an ellipsis", () => {
+  const homes = ["/ed"];
+  for (const value of ["/srv/ed", "/srv/edwin"]) {
+    const note = helper.scrubText(value, [], homes, { outside: false }, false);
+    const out = helper.wire({ items: [{ note }] }, homes).items[0].note;
+    assert.ok(!note.includes("/ed"), note);
+    assert.ok(!out.includes("/ed"), out);
+  }
+});
+
+const nest = (n) => "%" + "25".repeat(n - 1) + "2F";
+
+test("U12-59: a deeply encoded sensitive root makes a URL unclean", async () => {
+  const value = "https://e.test/a" + nest(5) + "Users" + nest(5) + "guest/doc";
+  const { item } = await rowFor(() => "note:" + value);
+  assert.equal(item.note, "…/doc");
+  assert.equal(item.noteOutside, true);
+});
+
+test("U12-59: a value encoded past the decode cap is still sensitive and stable", async () => {
+  const { item, snap, w } = await rowFor(() => "note:~/a/" + nest(13) + "Users" + nest(13) + "guest/doc");
+  assert.equal(item.note, "…/doc");
+  assert.equal(item.noteOutside, true);
+  assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
+});
+
+test("U12-60: a file URL counts path starts before dot segments are removed", async () => {
+  const { item } = await rowFor((w, folder) => "note:file://" + folder + "/one%7C/../two");
+  assert.equal(item.note, "…/two");
+  assert.equal(item.noteOutside, true);
+});
+
+test("U12-61: escapes keep embedded BOMs and malformed bytes", async () => {
+  const bom = await rowFor((w, folder) => "note:" + folder + "/foo%EF%BB%BFbar");
+  assert.equal(bom.item.note, "foo%EF%BB%BFbar");
+  assert.equal(bom.item.noteOutside, false);
+  const bad = await rowFor((w, folder) => "note:" + folder + "/x%FFdoc");
+  assert.equal(bad.item.note, "x%FFdoc");
+  assert.equal(bad.item.noteOutside, false);
+});
+
+test("U12-62: a project-relative name that starts with file: is not reread as a URL", async () => {
+  const { item, snap, w } = await rowFor((w, folder) => "note:" + folder + "/file:abc/def/readme.md");
+  assert.ok(item.note.endsWith("file:abc/def/readme.md"), item.note);
+  assert.equal(item.noteOutside, false);
+  assert.deepEqual(helper.wire(snap, helper.homesOf(w.home)), snap);
+});
+
+test("U12-62: wire is a no-op on every earlier fixture", async () => {
+  const { w, folder } = demoWorld();
+  const values = [
+    ...D44.map((e) => e[2 - 1].replaceAll("P", folder)),
+    ...FORMS(w, folder),
+    ...KEEP,
+    "~guest/secret/file",
+    "foo=~/a/b,other=/srv/c/d",
+    "foo%3D/Users/guest/100%",
+    "file:~guest",
+    "key:".repeat(17) + "/Users/x",
+    "~/a%7C" + w.home + "/private",
+    "https://e.test/?q=" + encodeURIComponent(w.home + "/secret"),
+    folder + "/file:abc/def/readme.md",
+    "a-/b",
+    folder + "/a-/b",
+  ];
+  w.list(folder, values.map((v, i) => "2026-12-01 T" + i + " +demo id:i" + i + " note:" + v));
+  const snap = await read(w);
+  assert.equal(snap.error, undefined);
+  assert.equal(snap.items.length, values.length);
+  const homes = helper.homesOf(w.home);
+  assert.deepEqual(helper.wire(snap, homes), snap);
+  assert.deepEqual(helper.wire(helper.wire(snap, homes), homes), helper.wire(snap, homes));
 });
