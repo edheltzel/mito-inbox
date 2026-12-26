@@ -417,7 +417,12 @@ export function DocsPanel({
   select,
   intent,
 }) {
-  const [sent, setSent] = hooks.useState({ n: null, note: "" });
+  const [sent] = hooks.useState({});
+  const [, redraw] = hooks.useState(null);
+  const setSent = (key, note) => {
+    sent[key] = note;
+    redraw({});
+  };
   const shownView = view === "handoffs" ? "handoffs" : "plans";
   const [local, setLocal] = hooks.useState(
     jump
@@ -448,11 +453,13 @@ export function DocsPanel({
     const target = muse ? item.twin : null;
     const museOff =
       !muse || !muse.token || !target || !target.n || typeof intent !== "function";
-    const museSpent = !!target && sent.n === target.n;
+    const sentKey = target ? target.id + ":" + target.n : "";
+    const sentNote = sent[sentKey];
+    const museSpent = !!target && sentKey in sent;
     const museReason = muse && muse.reason ? muse.reason : MUSE_WAIT;
     const openInMuse = async () => {
       if (museOff || museSpent) return;
-      setSent({ n: target.n, note: "Opening in Muse..." });
+      setSent(sentKey, "Opening in Muse...");
       let note = "Sent to Muse. Its page opens in your browser.";
       try {
         const out = await intent("muse-open", {
@@ -464,7 +471,7 @@ export function DocsPanel({
       } catch {
         note = "Muse did not open.";
       }
-      setSent({ n: target.n, note });
+      setSent(sentKey, note);
     };
     content = [
       h(
@@ -492,7 +499,7 @@ export function DocsPanel({
         h(
           "p",
           { key: "museNote", className: "docNote", role: "status" },
-          sent.n === target.n && sent.note ? sent.note : museOff ? museReason : MUSE_HELP,
+          sentNote ? sentNote : museOff ? museReason : MUSE_HELP,
         ),
       body.state === "text" &&
         statusOf(body.text) &&
