@@ -66,6 +66,17 @@ const gFold = () => state.fold.filter((k) => k.startsWith("todos:"));
 const gText = () => document.querySelector(".todosView")?.textContent || "";
 const gRows = () => [...document.querySelectorAll(".todosView .todoRow")].map((r) => r.querySelector(".todoState").textContent + ":" + r.querySelector(".todoText").textContent);
 const rowsFirst = () => gRows().join("|") === "Doing:Index pages|To do:Crawl|Doing:Wire tax|Blocked:Await legal|To do:Write docs|To do:Add facet";
+const sgx = () => { const ask = (id, q) => ({ askId: id, question: q, options: ["A", "B"] }); return { lanes: [
+  lane({ tabId: "S1", label: "Ask one", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 10 * m, ask: ask("s1", "One?") }),
+  lane({ tabId: "S2", label: "Ask two", checkout: "/r/App", phase: "waiting", lastActivityAt: now - 20 * m, ask: ask("s2", "Two?") }),
+  lane({ tabId: "S3", label: "Run one", checkout: "/r/App", phase: "running", lastActivityAt: now - 10 * m }),
+  lane({ tabId: "S4", label: "Run two", checkout: "/r/App", phase: "running", lastActivityAt: now - 20 * m }),
+  lane({ tabId: "S5", label: "Run three", checkout: "/r/App", phase: "running", lastActivityAt: now - 30 * m }),
+] }; };
+const sHead = (label) => [...document.querySelectorAll(".threads .groupHead")].find((g) => g.querySelector(".heading").textContent.startsWith(label));
+const sPick = (label) => sHead(label).querySelector(".groupPick");
+const sRows = (label) => [...sHead(label).closest("section").querySelectorAll(".threadRow")];
+const sCnt = () => document.querySelector(".bulk .cnt")?.textContent || "";
 const lane = (o) => ({ phase: "idle", lastActivityAt: now - 5 * m, ...o });
 const failedLane = (id, o = {}) => lane({ tabId: id, label: "Broken lane " + id, checkout: "/r/App", phase: "failed", group: "failed", lastError: "boom", lastActivityAt: now - 3 * m, outcome: { kind: "failed", at: now - 3 * m, line: "boom" }, ...o });
 const stoppedLane = (id, o = {}) => lane({ tabId: id, label: "Halted lane " + id, checkout: "/r/App", phase: "idle", group: "idle", lastActivityAt: now - 4 * m, outcome: { kind: "stopped", at: now - 4 * m, line: "halted by user" }, ...o });
@@ -2750,6 +2761,171 @@ const S = {
     data.lanesError = false; rerender(); await wait(300);
     seen.push(expanded());
     return { ok: seen.join("|") === "false|false|false", detail: JSON.stringify({ seen, fold: gFold() }) };
+  },
+  async GS01() {
+    boot(sgx());
+    await wait();
+    const pick = sPick("Running");
+    const label = pick.getAttribute("aria-label");
+    const before = pick.getAttribute("aria-checked");
+    pick.click(); await wait();
+    const running = sRows("Running").every((r) => r.classList.contains("picked"));
+    const needs = sRows("Needs you").some((r) => r.classList.contains("picked"));
+    const states = [sPick("Running").getAttribute("aria-checked"), sPick("Needs you").getAttribute("aria-checked")];
+    const count = sHead("Running").querySelector(".heading .count").textContent;
+    const text = sHead("Running").querySelector(".heading").textContent.trim();
+    return { ok: label === "Select all 3 in Running" && before === "false" && /^3 selected/.test(sCnt()) && running && !needs && states.join() === "true,false" && count === "3" && text === "Running3", detail: JSON.stringify({ label, before, cnt: sCnt(), running, needs, states, count, text }) };
+  },
+  async GS02() {
+    boot(sgx());
+    await wait();
+    sRows("Running")[0].querySelector(".pick").click(); await wait();
+    const mixed = sPick("Running").getAttribute("aria-checked") === "mixed" && sPick("Running").textContent.trim() === "–";
+    const one = /^1 selected/.test(sCnt());
+    sPick("Running").click(); await wait();
+    const rest = sRows("Running").every((r) => r.classList.contains("picked")) && sPick("Running").getAttribute("aria-checked") === "true" && /^3 selected/.test(sCnt());
+    sPick("Running").click(); await wait();
+    const none = !document.querySelector(".bulk") && sRows("Running").every((r) => !r.classList.contains("picked")) && sPick("Running").getAttribute("aria-checked") === "false";
+    sRows("Needs you")[1].querySelector(".pick").click(); await wait();
+    const needsMixed = sPick("Needs you").getAttribute("aria-checked") === "mixed" && sPick("Running").getAttribute("aria-checked") === "false";
+    return { ok: mixed && one && rest && none && needsMixed, detail: JSON.stringify({ mixed, one, rest, none, needsMixed }) };
+  },
+  async GS03() {
+    boot(sgx());
+    await wait();
+    const archivedN = () => Number(byText(".nav", "Archived")?.querySelector(".count")?.textContent);
+    await click(".threads .heading", "Running");
+    const collapsed = sHead("Running").querySelector(".heading").getAttribute("aria-expanded") === "false" && sRows("Running").length === 0;
+    sPick("Running").click(); await wait();
+    const hidden = /^3 selected/.test(sCnt()) && sPick("Running").getAttribute("aria-checked") === "true" && sHead("Running").querySelector(".heading").getAttribute("aria-expanded") === "false";
+    await click(".threads .heading", "Running");
+    const shown = sRows("Running").length === 3 && sRows("Running").every((r) => r.classList.contains("picked")) && /^3 selected/.test(sCnt());
+    await click(".threads .heading", "Running");
+    const stays = /^3 selected/.test(sCnt());
+    await click('.bulk [aria-label="Archive selected"]');
+    const left = rows().map((r) => r.text);
+    const gone = !document.querySelector(".bulk") && archivedN() === 3 && left.length === 2 && left.every((t) => /Ask (one|two)/.test(t));
+    return { ok: collapsed && hidden && shown && stays && gone, detail: JSON.stringify({ collapsed, hidden, shown, stays, gone, left, archived: archivedN() }) };
+  },
+  async GS04() {
+    boot(sgx());
+    await wait();
+    const pick = sPick("Needs you");
+    const head = sHead("Needs you").querySelector(".heading");
+    const nested = head.contains(pick) || !!pick.closest(".heading") || !!pick.closest("button:not(.groupPick)");
+    const reach = pick.tagName === "BUTTON" && pick.type === "button" && pick.getAttribute("role") === "checkbox" && pick.tabIndex >= 0 && !pick.disabled;
+    const names = ["Needs you", "Running"].map((l) => sPick(l).getAttribute("aria-label")).join("|");
+    const visible = head.textContent.trim() === "Needs you2" && head.querySelector(".count").textContent === "2";
+    pick.focus();
+    const focused = document.activeElement === pick;
+    pick.click(); await wait();
+    const checked = sPick("Needs you").getAttribute("aria-checked") === "true" && document.activeElement === sPick("Needs you") && /^2 selected/.test(sCnt());
+    const order = [...document.querySelectorAll(".threads .groupHead > *")].slice(0, 2).map((n) => n.className.split(" ")[0]).join();
+    return { ok: !nested && reach && names === "Select all 2 in Needs you|Select all 3 in Running" && visible && focused && checked && order === "pick,heading", detail: JSON.stringify({ nested, reach, names, visible, focused, checked, order }) };
+  },
+  async GS05() {
+    boot(sgx());
+    await wait();
+    const fold = JSON.stringify(state.fold);
+    const writes = window.__writes || 0;
+    const head = () => sHead("Needs you").querySelector(".heading");
+    const before = head().getAttribute("aria-expanded");
+    sPick("Needs you").click(); await wait();
+    const after = head().getAttribute("aria-expanded");
+    sPick("Needs you").click(); await wait();
+    const still = head().getAttribute("aria-expanded") === "true" && sRows("Needs you").length === 2;
+    const untouched = JSON.stringify(state.fold) === fold && (window.__writes || 0) === writes;
+    head().click(); await wait();
+    const toggled = head().getAttribute("aria-expanded") === "false";
+    return { ok: before === "true" && after === "true" && still && untouched && toggled, detail: JSON.stringify({ before, after, still, untouched, toggled }) };
+  },
+  async GS06() {
+    boot(sgx());
+    await wait();
+    const archivedN = () => Number(byText(".nav", "Archived")?.querySelector(".count")?.textContent);
+    sPick("Running").click(); await wait();
+    sRows("Needs you")[0].querySelector(".pick").click(); await wait();
+    const total = /^4 selected/.test(sCnt());
+    const bar = document.querySelector(".selectAll small")?.textContent || "";
+    await click('.bulk [aria-label="Archive selected"]');
+    const left = rows().map((r) => r.text);
+    const exact = archivedN() === 4 && left.length === 1 && /Ask two/.test(left[0]);
+    await click(".toast button", "Undo");
+    const undone = rows().length === 5 && archivedN() === 0;
+    return { ok: total && /^4 of 5 in this view/.test(bar) && exact && undone, detail: JSON.stringify({ total, bar, left, archived: archivedN(), undone }) };
+  },
+  async GS07(kind = "side") {
+    surface = SURFACES[kind];
+    const realTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms >= 5000 ? 30 : ms, ...a);
+    const until = async (test, label) => { for (let n = 0; n < 150 && !test(); n++) await wait(20); if (!test()) throw new Error("never reached " + label); };
+    const text = () => document.getElementById("app").textContent;
+    try {
+      hookRuns = []; hookCalls = 0;
+      boot(sgx());
+      await until(() => document.querySelector(".switcher"), "loaded");
+      const loaded = hookRuns.length;
+      sPick("Running").click(); await wait();
+      await click(".threads .heading", "Running");
+      sPick("Needs you").click(); await wait();
+      sPick("Needs you").click(); await wait();
+      sRows("Needs you")[0].querySelector(".pick").click(); await wait();
+      await click(".threads .heading", "Running");
+      for (const v of ["To-dos", "Plans", "Handoffs", "Inbox"]) await click(".switcher button", v);
+      sPick("Running").click(); await wait();
+      await click('.bulk [aria-label="Archive selected"]');
+      data.status = { tabId: "lead", enabled: false };
+      await until(() => text().includes("Turn on"), "Mito off message");
+      const offRuns = hookRuns.length;
+      data.status = { tabId: "lead", enabled: true };
+      await until(() => document.querySelector(".switcher") && !text().includes("Turn on"), "Mito back on");
+      await wait(100);
+      const distinct = [...new Set(hookRuns)];
+      const bad = text().includes("did not load");
+      return { ok: loaded > 0 && offRuns > loaded && hookRuns.length > 12 && distinct.length === 1 && !bad, detail: JSON.stringify({ kind, renders: hookRuns.length, loaded, offRuns, counts: distinct, bad }) };
+    } finally {
+      window.setTimeout = realTimeout;
+      surface = {};
+    }
+  },
+  async GS07P() { return S.GS07("page"); },
+  async GS07C() { return S.GS07("context"); },
+  async GS08() {
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
+    const app = document.getElementById("app");
+    app.style.width = "360px";
+    try {
+      boot(sgx());
+      await wait();
+      sPick("Running").click(); await wait();
+      const box = app.getBoundingClientRect();
+      const out = [...document.querySelectorAll(".threads *")].filter((e) => e.getClientRects().length).filter((e) => { const r = e.getBoundingClientRect(); return r.right > box.right + 0.5 || r.left < box.left - 0.5; }).map((e) => e.tagName + "." + e.className);
+      const home = document.querySelector(".home");
+      const scrolls = home.scrollWidth > home.clientWidth + 1;
+      const g = sPick("Running").querySelector(".box").getBoundingClientRect();
+      const r = sRows("Running")[0].querySelector(".pick .box").getBoundingClientRect();
+      const aligned = Math.abs(g.left - r.left) <= 1;
+      const head = sHead("Running").querySelector(".heading").getBoundingClientRect();
+      const band = sHead("Running").getBoundingClientRect();
+      const inside = g.left >= band.left && g.right <= head.left + 28 && head.right <= band.right + 0.5;
+      const tag = sRows("Running")[0].querySelector(".type").getBoundingClientRect();
+      const gap = Math.round(tag.left - r.right);
+      const gapOf = () => Math.round(sRows("Running")[0].querySelector(".type").getBoundingClientRect().left - sRows("Running")[0].querySelector(".pick .box").getBoundingClientRect().right);
+      sPick("Running").click(); await wait();
+      const cleared = !document.querySelector(".threads.picking");
+      const row = sRows("Running")[0].querySelector(".pick");
+      row.focus();
+      const focused = document.activeElement === row;
+      const focusGap = gapOf();
+      row.blur();
+      const rules = [...document.styleSheets].flatMap((sh) => [...sh.cssRules]).filter((r) => r.selectorText && /:hover/.test(r.selectorText) && /\.mail(?![\w-])/.test(r.selectorText) && r.style.paddingLeft === "20px");
+      const hover = rules.length > 0;
+      return { ok: out.length === 0 && !scrolls && aligned && inside && gap >= 6 && gap <= 8 && cleared && focused && focusGap >= 6 && focusGap <= 8 && hover, detail: JSON.stringify({ out: out.slice(0, 4), scrolls, aligned, inside, gap, cleared, focused, focusGap, hover, g: [g.left, g.right], r: [r.left, r.right], band: [band.left, band.right] }) };
+    } finally {
+      app.style.width = "";
+    }
   },
   async H310(kind = "side") {
     surface = SURFACES[kind];

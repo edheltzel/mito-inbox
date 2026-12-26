@@ -112,30 +112,59 @@ export function threadItemImpl(ctx, t) {
   );
 }
 
-export function threadSectionImpl(ctx, key, label, list, defaultOpen = true) {
-  const { button, count, folded, h, icon, setState, threadItem } = ctx();
+export function threadSectionImpl(
+  ctx,
+  key,
+  label,
+  list,
+  defaultOpen = true,
+  selectable = true,
+) {
+  const { button, count, folded, groupPick, h, icon, picked, setState, threadItem } =
+    ctx();
   if (!list.length) return null;
   const expanded = folded.includes(key) ? !defaultOpen : defaultOpen;
+  const on = list.filter((t) => picked.includes(t.key)).length;
+  const name = "Select all " + list.length + " in " + label;
+  const heading = button(
+    {
+      className: "heading",
+      "aria-expanded": expanded,
+      onClick: () =>
+        setState({
+          set: {
+            fold: folded.includes(key)
+              ? folded.filter((k) => k !== key)
+              : [...folded, key],
+          },
+        }),
+    },
+    label,
+    count(list.length, label + " · threads"),
+    icon(expanded ? "chevron-down" : "chevron-right"),
+  );
   return h(
     "section",
     { key },
-    button(
-      {
-        className: "heading",
-        "aria-expanded": expanded,
-        onClick: () =>
-          setState({
-            set: {
-              fold: folded.includes(key)
-                ? folded.filter((k) => k !== key)
-                : [...folded, key],
+    selectable
+      ? h(
+          "div",
+          { className: "groupHead sel" },
+          button(
+            {
+              className: "pick groupPick",
+              role: "checkbox",
+              "aria-checked": on === 0 ? false : on === list.length ? true : "mixed",
+              "aria-label": name,
+              "data-control": "Select group",
+              title: name,
+              onClick: () => groupPick(list),
             },
-          }),
-      },
-      label,
-      count(list.length, label + " · threads"),
-      icon(expanded ? "chevron-down" : "chevron-right"),
-    ),
+            h("span", { className: "box" }, on === 0 ? "" : on === list.length ? "✓" : "–"),
+          ),
+          heading,
+        )
+      : heading,
     expanded && h("div", { role: "listbox", "aria-label": label }, list.map(threadItem)),
   );
 }
@@ -204,6 +233,7 @@ export function threadListImpl(ctx) {
         "t:" + action,
         action,
         shown.filter((t) => t.triage === action),
+        false,
         false,
       ),
     ),

@@ -38,6 +38,7 @@ import {
   bulkUnarchiveImpl,
   bulkUnreadImpl,
   dropSplitImpl,
+  groupPickImpl,
   markUnreadImpl,
   selectAllImpl,
   showImpl,
@@ -880,9 +881,16 @@ export default ({ h, hooks, icon, tokens }) =>
               )
               .flatMap(([, , rows]) => rows)
           : [];
+    const poolThreads =
+      folder === 3
+        ? archivedConvos
+        : folder === 0 && grouping !== "messages"
+          ? threadLayout().sections.flatMap(([, , rows]) => rows)
+          : [];
     const viewKeys = new Set(viewThreads.map((t) => t.key));
-    const pickedThreads = viewThreads.filter((t) => picked.includes(t.key));
+    const pickedThreads = poolThreads.filter((t) => picked.includes(t.key));
     const pickedCount = pickedThreads.length;
+    const viewPicked = viewThreads.filter((t) => picked.includes(t.key)).length;
 
     const rules = history
       .filter((r) => cell.state.rules?.includes(r.receipt))
@@ -1098,7 +1106,15 @@ export default ({ h, hooks, icon, tokens }) =>
       return togglePickImpl(() => ({ anchor, panel, setPicked, viewKeys }), t, e);
     }
     function selectAll() {
-      return selectAllImpl(() => ({ anchor, pickedCount, setPicked, viewThreads }));
+      return selectAllImpl(() => ({
+        anchor,
+        pickedCount: viewPicked,
+        setPicked,
+        viewThreads,
+      }));
+    }
+    function groupPick(list) {
+      return groupPickImpl(() => ({ anchor, picked, setPicked }), list);
     }
     const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
     async function bulkArchive() {
@@ -1199,7 +1215,7 @@ export default ({ h, hooks, icon, tokens }) =>
     const selectAllBar = selectAllBarImpl(() => ({
       button,
       h,
-      pickedCount,
+      pickedCount: viewPicked,
       selectAll,
       viewThreads,
     }));
@@ -1635,13 +1651,24 @@ export default ({ h, hooks, icon, tokens }) =>
       }));
     }
     const folded = cell.state.fold || [];
-    function threadSection(key, label, list, defaultOpen = true) {
+    function threadSection(key, label, list, defaultOpen = true, selectable = true) {
       return threadSectionImpl(
-        () => ({ button, count, folded, h, icon, setState, threadItem }),
+        () => ({
+          button,
+          count,
+          folded,
+          groupPick,
+          h,
+          icon,
+          picked,
+          setState,
+          threadItem,
+        }),
         key,
         label,
         list,
         defaultOpen,
+        selectable,
       );
     }
     const typesList = ["Blocker", "Question", "Review", "FYI"];
