@@ -2344,22 +2344,32 @@ const S = {
   },
   async H310(kind = "side") {
     surface = SURFACES[kind];
-    hookRuns = []; hookCalls = 0;
-    boot({ lanes: [lane({ tabId: "H1", label: "Hook lane", checkout: "/r/App", phase: "running", todos: [{ text: "Do it", state: "pending" }] })] });
-    await wait(200);
-    const loaded = hookRuns.length;
-    await click(".switcher button", "To-dos");
-    await click(".switcher button", "Plans");
-    await click(".switcher button", "Inbox");
-    data.status = { tabId: "lead", enabled: false };
-    rerender(); await wait(200);
-    data.status = { tabId: "lead", enabled: true };
-    rerender(); await wait(200);
-    const distinct = [...new Set(hookRuns)];
-    const bad = document.getElementById("app").textContent.includes("did not load");
-    for (const v of ["To-dos", "Plans", "Handoffs", "Inbox"]) { await click(".switcher button", v); hookRuns.push(-0); hookRuns.pop(); }
-    surface = {};
-    return { ok: loaded > 1 && distinct.length === 1 && !bad, detail: JSON.stringify({ kind, renders: hookRuns.length, counts: distinct, hookRuns }) };
+    const realTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...a) => realTimeout(fn, ms >= 5000 ? 30 : ms, ...a);
+    const until = async (test, label) => { for (let n = 0; n < 150 && !test(); n++) await wait(20); if (!test()) throw new Error("never reached " + label); };
+    const text = () => document.getElementById("app").textContent;
+    const views = async () => { for (const v of ["To-dos", "Plans", "Handoffs", "Inbox"]) await click(".switcher button", v); };
+    try {
+      hookRuns = []; hookCalls = 0;
+      boot({ lanes: [lane({ tabId: "H1", label: "Hook lane", checkout: "/r/App", phase: "running", todos: [{ text: "Do it", state: "pending" }] })] });
+      await until(() => document.querySelector(".switcher"), "loaded");
+      const loaded = hookRuns.length;
+      await views();
+      await click(".switcher button", "Handoffs");
+      data.status = { tabId: "lead", enabled: false };
+      await until(() => text().includes("Turn on"), "Mito off message");
+      const offRuns = hookRuns.length;
+      data.status = { tabId: "lead", enabled: true };
+      await until(() => document.querySelector(".switcher") && !text().includes("Turn on"), "Mito back on");
+      await views();
+      await wait(100);
+      const distinct = [...new Set(hookRuns)];
+      const bad = text().includes("did not load");
+      return { ok: loaded > 0 && offRuns > loaded && distinct.length === 1 && !bad, detail: JSON.stringify({ kind, renders: hookRuns.length, loaded, offRuns, counts: distinct, bad }) };
+    } finally {
+      window.setTimeout = realTimeout;
+      surface = {};
+    }
   },
   async H310P() { return S.H310("page"); },
   async H310C() { return S.H310("context"); },
