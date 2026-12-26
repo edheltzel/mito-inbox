@@ -578,7 +578,7 @@ export async function readTodos({
         id,
         deps: rawTags(row.raw, "dep"),
         note,
-        noteKey: note && id && keyFor ? keyFor(id) : null,
+        noteKey: route && note && id && keyFor ? keyFor(id) : null,
         pr: rawTags(row.raw, "pr")[0] ?? null,
         report: rawTags(row.raw, "report")[0] ?? null,
         status,
@@ -587,6 +587,14 @@ export async function readTodos({
       });
     }
   }
+  const scopes = new Map();
+  for (const item of items)
+    if (item.note && item.id)
+      scopes.set(
+        item.id,
+        new Set(scopes.get(item.id)).add(item.route ? item.route.folder : "home"),
+      );
+  for (const item of items) if (scopes.get(item.id)?.size > 1) item.noteKey = null;
   items.sort(byRank);
   for (const item of items) delete item.order;
   return {
@@ -1565,6 +1573,26 @@ if (isMain && process.argv[2] === LIFELINE) {
           return res.end("]");
         }
       if (docs && pathname === "/docs") return send(200, packDocs(await docs.snapshot()));
+      if (feed && pathname === "/todo") {
+        const chunks = pack(
+          new URL(req.url, "http://127.0.0.1").searchParams.get("refresh") === "1"
+            ? await feed.refresh()
+            : await feed.current(),
+        );
+        res.writeHead(200, JSON_HEADERS);
+        res.write("[");
+        chunks.forEach((chunk, i) => res.write((i ? "," : "") + JSON.stringify(chunk)));
+        return res.end("]");
+      }
+      if (docs && pathname === "/docs")
+        return send(
+          200,
+          packDocs(
+            await docs.snapshot({
+              notes: feed ? noteRequests(await feed.current()) : [],
+            }),
+          ),
+        );
       const doc = docs && /^\/docs\/([A-Za-z0-9_-]{12,})$/.exec(pathname);
       if (doc) {
         const got = await docs.read(doc[1]);
