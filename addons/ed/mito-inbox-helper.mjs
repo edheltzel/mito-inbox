@@ -564,7 +564,9 @@ const CLOSER = { ")": "(", "]": "[", "}": "{", ">": "<" };
 const QUOTES = new Set(["`", '"', "'"]);
 const PROSE = new Set([".", ",", ";", ":", "!", "?"]);
 const KEY = /^[A-Za-z0-9_-]+:/;
-const DRIVE_START = /^[A-Za-z]:[\\/]/;
+const ABS_START = /(?:^|[^A-Za-z0-9])[/\\~]/;
+const DRIVE_AT = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/;
+const UNSAFE_URL = ["/Users/", "/home/", "/private/", "/var/folders/"];
 const DEPTH = 16;
 const DECODES = 4;
 const MAX_PATH = 4096;
@@ -611,6 +613,7 @@ const outsideLast = (path) => ({ text: "…/" + lastSeg(path), outside: true });
 function showPath(path, ctx) {
   const { folders, homes } = ctx;
   if (FOREIGN.test(path) || path.length > MAX_PATH) return outsideLast(path);
+  if (/^~[^/]/.test(path)) return outsideLast(path);
   const abs =
     path === "~"
       ? resolve(homes[0])
@@ -654,20 +657,51 @@ function mark(found, shown) {
   return shown.text.replace(/\s/g, encodeURIComponent);
 }
 
-function decodeStable(text) {
-  if (!text.includes("%")) return text;
-  let value = text;
-  for (let i = 0; i < DECODES; i++) {
-    let next;
-    try {
-      next = decodeURIComponent(value);
-    } catch {
-      break;
-    }
-    if (next === value) break;
-    value = next;
+function variants(value) {
+  const out = [value];
+  while (out.length <= DECODES && out[out.length - 1].includes("%")) {
+    const prev = out[out.length - 1];
+    const next = prev.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%([0-7][0-9A-Fa-f])/g, (_, hex) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        );
+      }
+    });
+    if (next === prev) break;
+    out.push(next);
   }
-  return value;
+  return out;
+}
+
+const sensitive = (vs, homes) =>
+  vs.some(
+    (v) =>
+      ABS_START.test(v) ||
+      DRIVE_AT.test(v) ||
+      (/^file:/i.test(v) && /[\\/]/.test(v)) ||
+      homes.some((h) => h.length > 1 && v.includes(h)),
+  );
+
+const urlSafe = (vs, homes) =>
+  !vs.some(
+    (v) =>
+      UNSAFE_URL.some((u) => v.includes(u)) ||
+      homes.some((h) => h.length > 1 && v.includes(h)),
+  );
+
+function display(vs, ctx, found) {
+  const v = vs[vs.length - 1];
+  const whole = /^(?:[/\\~]|[A-Za-z]:[\\/])/.test(v) && !/[=,;:"'`(\[{][/\\~]/.test(v);
+  if (whole) {
+    const path = /^\\(?!\\)/.test(v) ? v.replace(/\\/g, "/") : v;
+    return mark(found, showPath(path, ctx));
+  }
+  let at = v.length - 1;
+  while (at > 0 && !("/\\~".includes(v[at]) && !/[A-Za-z0-9]/.test(v[at - 1]))) at--;
+  return mark(found, outsideLast(v.slice(at)));
 }
 
 function peel(text) {
@@ -689,6 +723,8 @@ function peel(text) {
       let run = 0;
       while (end - run > start && text[end - 1 - run] === ".") run++;
       if (run <= 2 && end - run - 1 >= start && text[end - run - 1] === "/") break;
+      end -= run;
+      continue;
     } else if (!QUOTES.has(c) && !PROSE.has(c)) break;
     end--;
   }
@@ -715,62 +751,59 @@ function fileValue(decoded, ctx, found) {
   return mark(found, showPath(path || "/", ctx));
 }
 
-const ABSOLUTE_AT = /(^|[=,(\[{:;"'`])(?:\/|~(?:\/|$)|\\|[A-Za-z]:[\\/])|^~$/;
-
-function absolutePart(decoded, ctx, found, value) {
-  const hit = ABSOLUTE_AT.exec(decoded);
-  if (!hit) return value;
-  const at = hit.index + (hit[1] ?? "").length;
-  let path = decoded.slice(at);
-  if (/^\\(?!\\)/.test(path)) path = path.replace(/\\/g, "/");
-  return decoded.slice(0, at) + mark(found, showPath(path, ctx));
-}
-
 function scrubToken(token, ctx, found, bare) {
   let [start, end] = peel(token);
   if (start >= end) return token;
   let out = token.slice(0, start);
   const tails = [token.slice(end)];
   let at = start;
+  const advance = (n) => {
+    at += n;
+    if (!OPEN.has(token[at])) return at < end;
+    const [s, e] = peel(token.slice(at, end));
+    out += token.slice(at, at + s);
+    tails.push(token.slice(at + e, end));
+    end = at + e;
+    at += s;
+    return at < end;
+  };
+  const { homes } = ctx;
   for (let depth = 0; ; depth++) {
-    const first = token[at];
-    if (depth < DEPTH && end - at > 1 && (first === "+" || first === "@")) {
-      out += first;
-      at++;
+    const value = token.slice(at, end);
+    if (depth < DEPTH && value.length > 1 && (value[0] === "+" || value[0] === "@")) {
+      out += value[0];
       bare = true;
+      if (!advance(1)) break;
       continue;
     }
-    const value = token.slice(at, end);
-    const decoded = decodeStable(value);
-    let done;
-    if (allowedUrl(decoded)) done = value;
-    else if (/^file:/i.test(decoded)) {
+    const vs = variants(value);
+    if (allowedUrl(value)) {
+      out += urlSafe(vs, homes) ? value : display(vs, ctx, found);
+      break;
+    }
+    const dec = vs[vs.length - 1];
+    if (/^file:/i.test(dec)) {
       let ti = tails.length - 1;
       while (ti > 0 && tails[ti] === "") ti--;
       const tail = tails[ti];
-      const query = /[?#]/.test(decoded) && /^[.,;:!?]+$/.test(tail);
-      const whole = query ? decodeStable(value + tail) : decoded;
+      const query = /[?#]/.test(dec) && /^[.,;:!?]+$/.test(tail);
+      const whole = query ? variants(value + tail).pop() : dec;
       if (query) tails[ti] = "";
-      if (/[\\/]/.test(whole)) done = fileValue(whole, ctx, found);
-      else done = value + (query ? tail : "");
-    } else {
-      const key = depth < DEPTH && !DRIVE_START.test(decoded) ? KEY.exec(value) : null;
-      if (key && value.length > key[0].length) {
-        out += key[0];
-        at += key[0].length;
-        bare = false;
-        const [s, e] = peel(token.slice(at, end));
-        out += token.slice(at, at + s);
-        tails.push(token.slice(at + e, end));
-        end = at + e;
-        at += s;
-        if (at >= end) break;
-        continue;
-      }
-      done =
-        bare && /^\/+$/.test(decoded) ? value : absolutePart(decoded, ctx, found, value);
+      if (/[\\/]/.test(whole)) out += fileValue(whole, ctx, found);
+      else out += value + (query ? tail : "");
+      break;
     }
-    out += done;
+    const key = depth < DEPTH ? KEY.exec(value) : null;
+    if (key && value.length > key[0].length) {
+      out += key[0];
+      bare = false;
+      if (!advance(key[0].length)) break;
+      continue;
+    }
+    out +=
+      (bare && /^\/+$/.test(value)) || !sensitive(vs, homes)
+        ? value
+        : display(vs, ctx, found);
     break;
   }
   return out + tails.reverse().join("");
@@ -786,92 +819,28 @@ function mapTokens(text, change) {
 const scrubText = (text, folders, homes, found, bare = true) =>
   mapTokens(text, (token) => scrubToken(token, { folders, homes }, found, bare));
 
-const ABSOLUTE =
-  /(?:^|[^A-Za-z0-9_.…~-])\/(?:Users|private|home|var|tmp|Volumes|etc|root|opt|usr)\//;
-const DRIVE = /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]|\\\\/;
-
-function decodings(text) {
-  const out = [text];
-  for (let i = 0; i < DECODES; i++) {
-    let next;
-    try {
-      next = decodeURIComponent(out[out.length - 1]);
-    } catch {
-      break;
-    }
-    if (next === out[out.length - 1]) break;
-    out.push(next);
-  }
-  return out;
-}
-
-const leaking = (text, homes) =>
-  decodings(text).some(
-    (v) =>
-      homes.some((h) => h.length > 1 && v.includes(h)) ||
-      ABSOLUTE.test(v) ||
-      DRIVE.test(v),
-  );
-
-function tagPrefix(core) {
-  let at = 0;
-  for (let i = 0; i < DEPTH; i++) {
-    if (allowedUrl(core.slice(at))) break;
-    if (core[at] === "+" || core[at] === "@") {
-      at++;
-      continue;
-    }
-    const rest = core.slice(at);
-    if (DRIVE_START.test(rest)) break;
-    const key = KEY.exec(rest);
-    if (!key) break;
-    at += key[0].length;
-  }
-  return at;
-}
-
-function guardText(text, homes, hit) {
-  return mapTokens(text, (token) => {
-    const [start, end] = peel(token);
-    const core = token.slice(start, end);
-    if (!core || !leaking(core, homes)) return token;
-    if (allowedUrl(core) && !homes.some((h) => h.length > 1 && core.includes(h)))
-      return token;
-    const at = tagPrefix(core);
-    if (
-      allowedUrl(decodeStable(core.slice(at))) &&
-      !homes.some((h) => h.length > 1 && core.includes(h))
-    )
-      return token;
-    hit.hit = true;
-    const value = decodings(core.slice(at)).pop();
-    return (
-      token.slice(0, start) + core.slice(0, at) + "…/" + lastSeg(value) + token.slice(end)
-    );
-  });
-}
-
 function wire(snapshot, homes) {
-  const walk = (value, hit) => {
-    if (typeof value === "string")
-      return guardText(scrubText(value, [], homes), homes, hit);
-    if (Array.isArray(value)) return value.map((v) => walk(v, hit));
+  const walk = (value, found) => {
+    if (typeof value === "string") return scrubText(value, [], homes, found);
+    if (Array.isArray(value)) return value.map((v) => walk(v, found));
     if (value && typeof value === "object")
-      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, hit)]));
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, walk(v, found)]),
+      );
     return value;
   };
   const { items, ...rest } = snapshot;
-  const out = walk(rest, { hit: false });
+  const out = walk(rest);
   if (!Array.isArray(items)) return { ...out, ...(items === undefined ? {} : { items }) };
   out.items = items.map((item) => {
-    const hit = { hit: false };
+    const found = { outside: false };
     const shown = Object.fromEntries(
       Object.entries(item).map(([k, v]) => [
         k,
-        walk(v, k === "note" ? hit : { hit: false }),
+        walk(v, k === "note" ? found : undefined),
       ]),
     );
-    if (hit.hit) shown.noteOutside = true;
+    if (found.outside) shown.noteOutside = true;
     return shown;
   });
   return Object.fromEntries(Object.keys(snapshot).map((k) => [k, out[k]]));
