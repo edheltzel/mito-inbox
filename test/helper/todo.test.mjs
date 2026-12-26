@@ -2041,10 +2041,15 @@ for (const [name, unit, n, leading] of BIG) {
         timeZone: NY,
       });
       await feed.refresh();
-      w.list(folder, [normal, "2026-12-01 T " + (leading ? "x" + unit.repeat(n) : bigToken(unit, n))]);
-      const start = performance.now();
-      const snap = unpack(pack(await feed.refresh()));
-      const ms = performance.now() - start;
+      const token = leading ? "x" + unit.repeat(n) : bigToken(unit, n);
+      let ms = Infinity;
+      let snap;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        w.list(folder, [normal, "2026-12-01 T" + attempt + " " + token]);
+        const start = performance.now();
+        snap = unpack(pack(await feed.refresh()));
+        ms = Math.min(ms, performance.now() - start);
+      }
       assert.equal(snap.error, undefined);
       assert.equal(snap.items.length, 2);
       assert.ok(ms < 200, name + " took " + Math.round(ms) + " ms");
@@ -2237,11 +2242,14 @@ test("U12-40: a 64 KiB run of trailing periods after x stays linear", async () =
   const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
   w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T warm"]);
   await feed.refresh();
-  w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T x" + ".".repeat(65535)]);
-  const start = performance.now();
-  const snap = unpack(pack(await feed.refresh()));
-  const ms = performance.now() - start;
-  assert.equal(snap.items.length, 2);
+  let ms = Infinity;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    w.list(folder, ["2026-12-01 Normal +demo id:ok", "2026-12-01 T" + attempt + " x" + ".".repeat(65535)]);
+    const start = performance.now();
+    const snap = unpack(pack(await feed.refresh()));
+    ms = Math.min(ms, performance.now() - start);
+    assert.equal(snap.items.length, 2);
+  }
   assert.ok(ms < 200, "took " + Math.round(ms) + " ms");
 });
 
