@@ -83,7 +83,10 @@ test(
   async () => {
     const log = await runEntry("docs-view-muse.entry.mjs");
     assert.equal(log.error, undefined, log.error);
-    assert.deepEqual(log["after tab round trip"], { disabled: true, calls: ["NA1", "NB"] });
+    assert.deepEqual(log["after tab round trip"], {
+      disabled: true,
+      calls: ["NA1", "NB"],
+    });
   },
 );
 
@@ -95,6 +98,27 @@ test(
     assert.equal(log.error, undefined, log.error);
     assert.deepEqual(log["after many snapshots"], { size: 1 });
     assert.deepEqual(log["after A removed"], { size: 1 });
+  },
+);
+
+test(
+  "F11: a refused or spent number stays disabled after its file is removed and restored",
+  { skip: !ready },
+  async () => {
+    const log = await runEntry("docs-view-muse.entry.mjs");
+    assert.equal(log.error, undefined, log.error);
+    assert.deepEqual(log["refused then restored"], { disabled: true, sent: 1 });
+    assert.deepEqual(log["pressed then restored"], { disabled: true, sent: 1 });
+  },
+);
+
+test(
+  "F11: the spent and refused record stays within its cap",
+  { skip: !ready },
+  async () => {
+    const log = await runEntry("docs-view-muse.entry.mjs");
+    assert.equal(log.error, undefined, log.error);
+    assert.deepEqual(log["record cap"], { within: true, oldest: false });
   },
 );
 
