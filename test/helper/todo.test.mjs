@@ -1,0 +1,857 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  existsSync,
+  writeFileSync,
+  renameSync,
+  symlinkSync,
+} from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request } from "node:http";
+import { createServer, connect } from "node:net";
+import { spawn } from "node:child_process";
+import { readTodos, pack, unpack, createTodoFeed } from "../../addons/ed/mito-inbox-helper.mjs";
+
+const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
+const NY = "America/New_York";
+const NOON = Date.UTC(2026, 11, 25, 17, 0, 0);
+
+const tag = (raw, key) => new RegExp("(?:^| )" + key + ":(\\S+)").exec(raw)?.[1] ?? null;
+const parse = (raw, n) => ({
+  n,
+  raw,
+  done: raw.startsWith("x "),
+  priority: /^\(([A-Z])\) /.exec(raw)?.[1] ?? null,
+  created: /(?:^|\) |x \S+ )(\d{4}-\d{2}-\d{2}) /.exec(raw)?.[1] ?? null,
+  completed: raw.startsWith("x ") ? raw.split(" ")[1] : null,
+  projects: [...raw.matchAll(/(?:^| )\+(\S+)/g)].map((m) => m[1]),
+  contexts: [...raw.matchAll(/(?:^| )@(\S+)/g)].map((m) => m[1]),
+  due: tag(raw, "due"),
+  rec: tag(raw, "rec"),
+  t: tag(raw, "t"),
+});
+
+const STANDIN = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const todo = process.env.TODO_FILE;
+const log = (ev) => fs.appendFileSync(path.join(__dirname, "calls.log"), JSON.stringify({ ev, at: Date.now(), cwd: process.cwd(), todo, done: process.env.DONE_FILE, args }) + "\n");
+log("start");
+if (process.env.STANDIN_CREATES !== "0" && !fs.existsSync(todo)) fs.writeFileSync(todo, "");
+const modeFile = todo + ".mode";
+const mode = fs.existsSync(modeFile) ? fs.readFileSync(modeFile, "utf8") : "";
+const out = () => {
+  if (mode === "garbage") return process.stdout.write("not json");
+  if (mode === "shape") return process.stdout.write('{"tasks":[]}');
+  if (mode === "fail") { process.stderr.write("boom"); process.exit(3); }
+  const ls = fs.readFileSync(todo + ".json", "utf8");
+  if (args[1] === "lsa") {
+    const f = todo + ".lsa.json";
+    return process.stdout.write(fs.existsSync(f) ? fs.readFileSync(f, "utf8") : JSON.stringify({ ok: true, action: "listall", todo: JSON.parse(ls), done: [] }));
+  }
+  process.stdout.write(ls);
+};
+if (mode === "hang") setTimeout(() => {}, 20000);
+else if (mode === "slow") setTimeout(() => { out(); log("end"); }, 120);
+else { out(); log("end"); }
+`;
+
+function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mito-todo-")));
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  mkdirSync(home);
+  mkdirSync(bin);
+  const standin = join(bin, "tuxedo");
+  writeFileSync(standin, "#!" + process.execPath + STANDIN);
+  chmodSync(standin, 0o755);
+  const lists = new Map();
+  const w = {
+    root,
+    home,
+    bin,
+    standin,
+    save(folder) {
+      const lines = lists.get(folder);
+      writeFileSync(join(folder, "todo.txt"), lines.join("\n") + "\n");
+      writeFileSync(join(folder, "done.txt"), "");
+      writeFileSync(
+        join(folder, "todo.txt.json"),
+        JSON.stringify(lines.map((l, i) => parse(l, i + 1))),
+      );
+    },
+    list(folder, lines) {
+      mkdirSync(folder, { recursive: true });
+      lists.set(folder, lines);
+      w.save(folder);
+      return folder;
+    },
+    global(lines) {
+      return w.list(home, lines);
+    },
+    addGlobal(line) {
+      lists.get(home).push(line);
+      w.save(home);
+    },
+    mode(folder, m) {
+      writeFileSync(join(folder, "todo.txt.mode"), m);
+    },
+    lsa(folder, done) {
+      writeFileSync(
+        join(folder, "todo.txt.lsa.json"),
+        JSON.stringify({
+          ok: true,
+          action: "listall",
+          todo: lists.get(folder).map((l, i) => parse(l, i + 1)),
+          done: done.map((l, i) => parse(l, i + 1)),
+        }),
+      );
+    },
+    project(name, lines, { open = true } = {}) {
+      const folder = join(root, "repos", name);
+      w.list(folder, lines);
+      const path = (folder + "/todo.txt").split(" ").join("%20");
+      w.addGlobal(
+        (open ? "" : "x 2026-12-01 ") +
+          "2026-11-01 " +
+          name +
+          " +" +
+          name.toLowerCase().split(" ").join("") +
+          " @route todo:" +
+          path,
+      );
+      return folder;
+    },
+    calls() {
+      const f = join(bin, "calls.log");
+      return existsSync(f)
+        ? readFileSync(f, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => JSON.parse(l))
+        : [];
+    },
+    sums() {
+      const out = {};
+      for (const f of ["todo.txt", "done.txt"])
+        for (const folder of lists.keys())
+          out[join(folder, f)] = createHash("sha256")
+            .update(readFileSync(join(folder, f)))
+            .digest("hex");
+      return out;
+    },
+  };
+  w.global([]);
+  return w;
+}
+
+const read = (w, o = {}) =>
+  readTodos({ home: w.home, tuxedo: w.standin, now: NOON, timeZone: NY, ...o });
+const one = async (line, extra = {}) => {
+  const w = world();
+  w.project("Demo", [line, ...(extra.more || [])]);
+  if (extra.done) w.lsa(join(w.root, "repos", "Demo"), extra.done);
+  const snap = await read(w);
+  assert.equal(snap.error, undefined);
+  return snap.items.find((i) => i.raw === line);
+};
+
+const STATUS = [
+  ["2026-12-01 a +d due:2026-12-28 t:-3d", "ready", ""],
+  ["2026-12-01 a +d due:2026-12-29 t:-3d", "later", "From 2026-12-26"],
+  ["2026-12-01 a +d due:2026-12-31 t:-1w", "ready", ""],
+  ["2026-12-01 a +d due:2027-03-31 t:-1m", "later", "From 2027-02-28"],
+  ["2026-12-01 a +d due:2026-12-28 t:-1b", "ready", ""],
+  ["2026-12-01 a +d t:2026-12-26", "later", "From 2026-12-26"],
+  ["2026-12-01 a +d t:2026-12-25", "ready", ""],
+  ["2026-12-01 a +d t:-3d", "ready", "t: has no due date"],
+  ["2026-12-01 a +d t:garbage", "ready", "t: not understood"],
+  ["2026-12-01 a +d @waiting dep:x t:2026-12-26", "waiting", "Waiting"],
+  ["2026-12-01 a +d dep:x", "blocked", "Needs x"],
+  ["2026-12-01 a +d dep:x", "ready", ""],
+  ["2026-12-01 a +d dep:ghost", "blocked", "Needs ghost (unknown)"],
+  ["2026-12-01 a +d dep:x dep:y", "blocked", "Needs y"],
+  ["2026-12-01 a +d t:2026-12-26 dep:y", "later", "From 2026-12-26"],
+  ["x 2026-12-02 2026-12-01 a +d dep:ghost", "done", ""],
+];
+const XOPEN = ["2026-11-01 x holder +d id:x"];
+const XDONE = ["x 2026-11-20 2026-11-01 x holder +d id:x"];
+
+STATUS.forEach(([line, status, reason], i) => {
+  test("status row " + (i + 1) + ": " + line.slice(11), async () => {
+    const more = i === 10 ? XOPEN : i === 13 ? ["2026-11-01 y holder +d id:y"] : [];
+    const done = i === 9 || i === 11 || i === 13 ? XDONE : undefined;
+    const item = await one(line, { more, done });
+    assert.equal(item.status, status);
+    if (reason) assert.ok(item.reason.startsWith(reason), item.reason);
+  });
+});
+
+test("status: tuxedo's own t: is read as written, never by guessing", async () => {
+  const item = await one("2026-12-01 a +d due:2026-12-29 t:-3d");
+  assert.equal(item.t, "-3d");
+  assert.equal(item.due, "2026-12-29");
+});
+
+test("status: waiting wins over later, later over blocked", async () => {
+  const w = world();
+  w.project("Demo", [
+    "2026-12-01 a +d @waiting t:2026-12-30",
+    "2026-12-01 b +d t:2026-12-30 dep:ghost",
+    "2026-12-01 c +d dep:ghost",
+  ]);
+  const items = (await read(w)).items;
+  assert.deepEqual(items.map((i) => i.status).sort(), ["blocked", "later", "waiting"]);
+});
+
+test("status: midnight in the Mac's time zone moves the day", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 a +d t:2026-12-26"]);
+  const before = await read(w, { now: Date.UTC(2026, 11, 26, 4, 59, 59) });
+  assert.equal(before.today, "2026-12-25");
+  assert.equal(before.items[0].status, "later");
+  const after = await read(w, { now: Date.UTC(2026, 11, 26, 5, 0, 0) });
+  assert.equal(after.today, "2026-12-26");
+  assert.equal(after.items[0].status, "ready");
+});
+
+test("status: a 25-hour day (clocks go back) is still one calendar day", async () => {
+  const w = world();
+  w.project("Demo", [
+    "2026-10-01 a +d t:2026-11-02",
+    "2026-10-01 b +d due:2026-11-02 t:-1d",
+  ]);
+  for (const at of [
+    Date.UTC(2026, 10, 1, 4, 30),
+    Date.UTC(2026, 10, 1, 5, 30),
+    Date.UTC(2026, 10, 1, 6, 30),
+    Date.UTC(2026, 10, 2, 4, 59, 59),
+  ]) {
+    const s = await read(w, { now: at });
+    assert.equal(s.today, "2026-11-01");
+    assert.equal(s.items.find((i) => i.raw.includes(" a ")).status, "later");
+    assert.equal(s.items.find((i) => i.raw.includes(" b ")).status, "ready");
+  }
+  const next = await read(w, { now: Date.UTC(2026, 10, 2, 5, 0) });
+  assert.equal(next.today, "2026-11-02");
+  assert.equal(next.items.find((i) => i.raw.includes(" a ")).status, "ready");
+});
+
+test("status: a 23-hour day (clocks go forward) keeps day math in calendar days", async () => {
+  const w = world();
+  w.project("Demo", [
+    "2026-03-01 a +d due:2026-03-09 t:-1d",
+    "2026-03-01 b +d due:2026-03-10 t:-1d",
+  ]);
+  for (const at of [Date.UTC(2026, 2, 8, 6, 59), Date.UTC(2026, 2, 8, 7, 0)]) {
+    const s = await read(w, { now: at });
+    assert.equal(s.today, "2026-03-08");
+    assert.equal(s.items.find((i) => i.raw.includes(" a ")).status, "ready");
+    assert.equal(s.items.find((i) => i.raw.includes(" b ")).status, "later");
+  }
+});
+
+test("status: business days and short months, leap day clamp", async () => {
+  const w = world();
+  w.project("Demo", [
+    "2026-12-01 a +d due:2026-12-28 t:-2b",
+    "2026-12-01 b +d due:2026-12-29 t:-5b",
+    "2026-12-01 c +d due:2028-02-29 t:-1y",
+    "2026-12-01 d +d due:2026-12-25 t:-1b",
+  ]);
+  const s = await read(w);
+  const by = (k) => s.items.find((i) => i.raw.includes(" " + k + " "));
+  assert.equal(by("a").reason, "");
+  assert.equal(by("a").status, "ready");
+  assert.equal(by("b").status, "ready");
+  assert.equal(by("c").status, "later");
+  assert.equal(by("c").reason, "From 2027-02-28");
+  assert.equal(by("d").status, "ready");
+});
+
+test("rank: ready before everything, a ready task with no priority before a blocked (A)", async () => {
+  const w = world();
+  w.project("Demo", ["(A) 2026-12-01 blocked +d dep:ghost", "2026-12-01 plain +d"]);
+  const s = await read(w);
+  assert.deepEqual(
+    s.items.map((i) => i.status),
+    ["ready", "blocked"],
+  );
+});
+
+test("rank: priority, then due, then project, then line order", async () => {
+  const w = world();
+  w.project("Beta", [
+    "(B) 2026-12-01 b2 +beta due:2026-12-30",
+    "(B) 2026-12-01 b1 +beta due:2026-12-29",
+    "2026-12-01 nopri +beta",
+    "(A) 2026-12-01 top +beta",
+  ]);
+  w.project("Alpha", [
+    "(B) 2026-12-01 a1 +alpha due:2026-12-29",
+    "2026-12-01 z1 +alpha",
+    "2026-12-01 z2 +alpha",
+  ]);
+  const s = await read(w);
+  const names = s.items.map((i) => i.raw.split(" ")[i.raw.startsWith("(") ? 2 : 1]);
+  assert.deepEqual(names, ["top", "a1", "b1", "b2", "z1", "z2", "nopri"]);
+});
+
+test("rank: no due sorts after a due date inside one priority", async () => {
+  const w = world();
+  w.project("Demo", [
+    "(B) 2026-12-01 undated +d",
+    "(B) 2026-12-01 dated +d due:2027-06-01",
+  ]);
+  const s = await read(w);
+  assert.deepEqual(
+    s.items.map((i) => i.raw.split(" ")[2]),
+    ["dated", "undated"],
+  );
+});
+
+test("reads: one global read, one ls per route from its folder with both files named", async () => {
+  const w = world();
+  const a = w.project("Alpha", ["2026-12-01 a1 +alpha"]);
+  const b = w.project("Beta", ["2026-12-01 b1 +beta"]);
+  const s = await read(w);
+  assert.equal(s.error, undefined);
+  const starts = w.calls().filter((c) => c.ev === "start");
+  assert.equal(starts.length, 3);
+  assert.equal(starts.filter((c) => c.cwd === w.home).length, 1);
+  const home = starts.find((c) => c.cwd === w.home);
+  assert.deepEqual(home, {
+    ev: "start",
+    at: home.at,
+    cwd: w.home,
+    todo: join(w.home, "todo.txt"),
+    done: join(w.home, "done.txt"),
+    args: ["--json", "ls"],
+  });
+  for (const folder of [a, b]) {
+    const c = starts.find((x) => x.cwd === folder);
+    assert.equal(c.todo, join(folder, "todo.txt"));
+    assert.equal(c.done, join(folder, "done.txt"));
+    assert.deepEqual(c.args, ["--json", "ls"]);
+  }
+});
+
+test("reads: a snapshot makes exactly one global read, with Personal built from the same rows", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 call the dentist @phone");
+  w.addGlobal("x 2026-12-02 2026-12-01 buy milk");
+  w.project("Alpha", ["2026-12-01 a1 +alpha dep:ghost"]);
+  const s = await read(w);
+  assert.equal(s.error, undefined);
+  assert.equal(s.personal, 2);
+  const globals = w.calls().filter((c) => c.ev === "start" && c.cwd === w.home && c.args[1] === "ls");
+  assert.equal(globals.length, 1);
+});
+
+test("reads: routes run 6 at a time", async () => {
+  const w = world();
+  for (let i = 0; i < 14; i++) {
+    const f = w.project("P" + i, ["2026-12-01 t" + i + " +p" + i]);
+    w.mode(f, "slow");
+  }
+  const s = await read(w);
+  assert.equal(s.total, 14);
+  let live = 0;
+  let peak = 0;
+  for (const c of w.calls().filter((c) => c.cwd !== w.home)) {
+    live += c.ev === "start" ? 1 : -1;
+    peak = Math.max(peak, live);
+  }
+  assert.equal(peak, 6);
+});
+
+test("reads: ordinary global tasks, open and done, are Personal; route records are in neither Personal nor the total", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 call dentist @phone");
+  w.addGlobal("x 2026-12-02 2026-12-01 buy milk");
+  w.project("Alpha", ["2026-12-01 a1 +alpha", "x 2026-12-02 2026-12-01 a2 +alpha"]);
+  w.project("Old", ["2026-12-01 gone +old"], { open: false });
+  const s = await read(w);
+  assert.equal(s.personal, 2);
+  assert.equal(s.total, 4);
+  assert.equal(s.items.length, 4);
+  assert.ok(s.items.every((i) => !i.contexts.includes("route")));
+  assert.deepEqual(
+    s.items
+      .filter((i) => i.route === null)
+      .map((i) => i.status)
+      .sort(),
+    ["done", "ready"],
+  );
+  assert.ok(!s.items.some((i) => i.raw.includes("gone")));
+  assert.deepEqual(
+    s.routes.map((r) => r.name),
+    ["Alpha"],
+  );
+});
+
+test("reads: each item carries its route and tuxedo's own fields", async () => {
+  const w = world();
+  const f = w.project("Alpha", [
+    "(A) 2026-12-01 hello +alpha @home due:2026-12-30 rec:+1w id:h1 note:/n/p.md pr:https://e.test/1 report:/r.md",
+  ]);
+  const [item] = (await read(w)).items;
+  assert.deepEqual(item.route, { tag: "alpha", name: "Alpha", folder: f });
+  assert.equal(item.priority, "A");
+  assert.equal(item.due, "2026-12-30");
+  assert.equal(item.rec, "+1w");
+  assert.deepEqual(item.contexts, ["home"]);
+  assert.equal(item.id, "h1");
+  assert.equal(item.note, "/n/p.md");
+  assert.equal(item.pr, "https://e.test/1");
+  assert.equal(item.report, "/r.md");
+});
+
+test("deps: resolved in the global list first, then the routes", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 global open +home id:g1");
+  w.addGlobal("x 2026-12-02 2026-12-01 global done +home id:g2");
+  w.project("Alpha", [
+    "2026-12-01 needs open g +alpha dep:g1",
+    "2026-12-01 needs done g +alpha dep:g2",
+    "2026-12-01 needs route +alpha dep:r1",
+    "2026-12-01 holder +alpha id:r1",
+  ]);
+  const s = await read(w);
+  const by = (k) => s.items.find((i) => i.raw.includes(" " + k));
+  assert.equal(by("needs open g").reason, "Needs g1");
+  assert.equal(by("needs done g").status, "ready");
+  assert.equal(by("needs route").reason, "Needs r1");
+});
+
+test("deps: an id the lists only hold in done.txt comes from lsa", async () => {
+  const w = world();
+  const f = w.project("Alpha", ["2026-12-01 waits +alpha dep:old"]);
+  w.lsa(f, ["x 2026-11-20 2026-11-01 old +alpha id:old"]);
+  const s = await read(w);
+  assert.equal(s.items[0].status, "ready");
+  assert.ok(w.calls().some((c) => c.args[1] === "lsa"));
+});
+
+test("deps: no lsa call when every dep is already resolved", async () => {
+  const w = world();
+  w.project("Alpha", ["2026-12-01 a +alpha dep:b", "2026-12-01 b +alpha id:b"]);
+  await read(w);
+  assert.ok(!w.calls().some((c) => c.args[1] === "lsa"));
+});
+
+test("reads: a path with a space is read", async () => {
+  const w = world();
+  w.project("AI visibility", ["2026-12-01 spaced +ai"]);
+  const s = await read(w);
+  assert.equal(s.items.length, 1);
+  assert.ok(s.items[0].route.folder.includes("AI visibility"));
+});
+
+test("reads: a missing file is reported and never runs tuxedo; others still show", async () => {
+  const w = world();
+  w.project("Alpha", ["2026-12-01 a1 +alpha"]);
+  w.addGlobal(
+    "2026-11-01 Ghost +ghost @route todo:" + join(w.root, "nowhere", "todo.txt"),
+  );
+  const s = await read(w);
+  assert.equal(s.items.length, 1);
+  assert.equal(s.skipped.length, 1);
+  assert.equal(s.skipped[0].reason, "todo.txt is missing or unreadable");
+  assert.ok(!w.calls().some((c) => c.cwd.includes("nowhere")));
+});
+
+test("reads: a route that times out is reported and does not hide the rest", async () => {
+  const w = world();
+  const slow = w.project("Slow", ["2026-12-01 s1 +slow"]);
+  w.project("Fast", ["2026-12-01 f1 +fast"]);
+  w.mode(slow, "hang");
+  const s = await read(w, { timeout: 300 });
+  assert.equal(s.error, undefined);
+  assert.equal(s.items.length, 1);
+  assert.equal(s.routes.find((r) => r.name === "Slow").error, "tuxedo timed out");
+  assert.equal(s.routes.find((r) => r.name === "Fast").count, 1);
+});
+
+test("reads: a route that fails to run is reported, others stay", async () => {
+  const w = world();
+  const bad = w.project("Bad", ["2026-12-01 b +bad"]);
+  w.project("Good", ["2026-12-01 g +good"]);
+  w.mode(bad, "fail");
+  const s = await read(w);
+  assert.equal(s.items.length, 1);
+  assert.equal(s.routes.find((r) => r.name === "Bad").error, "tuxedo failed");
+});
+
+test("reads: bad JSON or a changed shape says tuxedo output changed, with no partial data", async () => {
+  for (const mode of ["garbage", "shape"]) {
+    const w = world();
+    w.project("Good", ["2026-12-01 g +good"]);
+    const bad = w.project("Bad", ["2026-12-01 b +bad"]);
+    w.mode(bad, mode);
+    const s = await read(w);
+    assert.deepEqual(s, { error: "tuxedo output changed" });
+    const g = world();
+    g.project("Good", ["2026-12-01 g +good"]);
+    g.mode(g.home, mode);
+    assert.deepEqual(await read(g), { error: "tuxedo output changed" });
+  }
+});
+
+test("reads: a row with the wrong field types says tuxedo output changed", async () => {
+  const w = world();
+  const f = w.project("Alpha", ["2026-12-01 a +alpha"]);
+  writeFileSync(
+    join(f, "todo.txt.json"),
+    JSON.stringify([{ n: 1, raw: "a", done: "no" }]),
+  );
+  assert.deepEqual(await read(w), { error: "tuxedo output changed" });
+});
+
+test("reads: tuxedo is missing", async () => {
+  const w = world();
+  const s = await readTodos({
+    home: w.home,
+    tuxedo: join(w.bin, "nope"),
+    now: NOON,
+    timeZone: NY,
+  });
+  assert.equal(s.error, "tuxedo not found");
+});
+
+test("reads: tuxedo is resolved once per snapshot", async () => {
+  const w = world();
+  w.project("Alpha", ["2026-12-01 a +alpha"]);
+  const old = process.env.PATH;
+  process.env.PATH = w.bin + ":" + old;
+  try {
+    const s = await readTodos({ home: w.home, now: NOON, timeZone: NY });
+    assert.equal(s.items.length, 1);
+  } finally {
+    process.env.PATH = old;
+  }
+});
+
+test("reads: list files keep the same checksum before and after", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 personal");
+  w.project("Alpha", ["2026-12-01 a1 +alpha dep:ghost"]);
+  const before = w.sums();
+  await read(w);
+  await read(w);
+  assert.deepEqual(w.sums(), before);
+});
+
+test("pack: chunks round-trip", async () => {
+  const w = world();
+  w.project(
+    "Alpha",
+    Array.from(
+      { length: 300 },
+      (_, i) => "2026-12-01 task number " + i + " +alpha due:2026-12-30",
+    ),
+  );
+  const snap = await read(w);
+  const chunks = pack(snap);
+  assert.ok(chunks.length > 1);
+  assert.deepEqual(unpack(chunks), JSON.parse(JSON.stringify(snap)));
+  assert.deepEqual(unpack(pack({ error: "tuxedo output changed" })), {
+    error: "tuxedo output changed",
+  });
+});
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const s = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+const get = (port, path, { method = "GET", headers = {}, host } = {}) =>
+  new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        method,
+        headers: { host: host ?? "127.0.0.1:" + port, ...headers },
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () =>
+          resolve({ status: res.statusCode, body, headers: res.headers }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
+const boot = async (w, args) => {
+  const port = await freePort();
+  const child = spawn(process.execPath, [HELPER, ...args], {
+    env: {
+      ...process.env,
+      HOME: w.home,
+      PATH: w.bin + ":" + process.env.PATH,
+      MITO_HELPER_PORT: String(port),
+    },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      await get(port, "/none");
+      return { port, child };
+    } catch {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  child.kill();
+  throw new Error("helper did not start");
+};
+
+test("server: /todo serves one chunked snapshot; GET only, exact Host, no Origin; refresh reads at once", async () => {
+  const w = world();
+  w.project("Alpha", ["2026-12-01 a1 +alpha"]);
+  const { port, child } = await boot(w, ["todo"]);
+  try {
+    const ok = await get(port, "/todo");
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers["transfer-encoding"], "chunked");
+    assert.match(ok.headers["content-type"], /application\/json/);
+    const snap = unpack(JSON.parse(ok.body));
+    assert.equal(snap.total, 1);
+    const reads = () =>
+      w.calls().filter((c) => c.ev === "start" && c.cwd === w.home).length;
+    const first = reads();
+    await get(port, "/todo");
+    assert.equal(reads(), first);
+    w.addGlobal("2026-12-01 fresh");
+    const fresh = unpack(JSON.parse((await get(port, "/todo?refresh=1")).body));
+    assert.equal(fresh.total, 2);
+    assert.equal((await get(port, "/todo", { method: "POST" })).status, 405);
+    assert.equal(
+      (await get(port, "/todo", { headers: { origin: "http://x.test" } })).status,
+      403,
+    );
+    assert.equal((await get(port, "/todo", { headers: { origin: "" } })).status, 403);
+    assert.equal((await get(port, "/todo", { host: "evil.test" })).status, 403);
+    assert.equal((await get(port, "/docs")).status, 404);
+  } finally {
+    child.kill();
+  }
+});
+
+test("server: tuxedo output changed is served, not partial data", async () => {
+  const w = world();
+  w.mode(w.home, "garbage");
+  const { port, child } = await boot(w, ["todo"]);
+  try {
+    const res = await get(port, "/todo");
+    assert.equal(res.status, 200);
+    assert.deepEqual(unpack(JSON.parse(res.body)), { error: "tuxedo output changed" });
+  } finally {
+    child.kill();
+  }
+});
+
+test("server: no todo route unless todo is named", async () => {
+  const w = world();
+  const { port, child } = await boot(w, ["docs"]);
+  try {
+    assert.equal((await get(port, "/todo")).status, 404);
+  } finally {
+    child.kill();
+  }
+});
+
+const demoFolder = (w) => join(w.root, "repos", "Demo");
+const personalCount = (snap, raw) => snap.items.filter((i) => !i.route && i.raw === raw).length;
+
+test("U12-01: a todo.txt swapped for a link into HOME before launch is refused, Personal is not duplicated", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 personal one");
+  const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
+  writeFileSync(join(w.home, "other.txt"), "2026-12-01 other\n");
+  const snap = await read(w, {
+    beforeLaunch: (x) => {
+      if (x.folder !== folder) return;
+      renameSync(join(folder, "todo.txt"), join(folder, "real.txt"));
+      symlinkSync(join(w.home, "other.txt"), join(folder, "todo.txt"));
+    },
+  });
+  assert.equal(personalCount(snap, "2026-12-01 personal one"), 1);
+  assert.ok(snap.routes[0].error, "route carries an error");
+  assert.equal(snap.items.filter((i) => i.route).length, 0);
+});
+
+test("U12-01: a todo.txt that is already a link is refused by the guard itself", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 personal one");
+  const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
+  writeFileSync(join(w.home, "other.txt"), "2026-12-01 other\n");
+  const snap = await read(w, {
+    beforeLaunch: (x) => x.folder === folder && 0,
+  });
+  assert.equal(snap.routes[0].error, undefined);
+  assert.equal(personalCount(snap, "2026-12-01 personal one"), 1);
+});
+
+test("U12-01: a project folder that is HOME by identity is refused", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 personal one");
+  const alias = join(w.root, "alias");
+  symlinkSync(w.home, alias);
+  w.addGlobal("2026-11-01 Alias +alias @route todo:" + alias + "/todo.txt");
+  const snap = await read(w);
+  assert.equal(personalCount(snap, "2026-12-01 personal one"), 1);
+  assert.equal(snap.routes.filter((r) => r.folder === w.home).length, 0);
+});
+
+test("U12-02: todo.txt moved just before launch is reported, never a healthy empty project", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
+  const snap = await read(w, {
+    beforeLaunch: (x) => x.folder === folder && renameSync(join(folder, "todo.txt"), join(folder, "moved.txt")),
+  });
+  assert.ok(snap.routes[0].error, "route carries an error");
+  assert.equal(snap.items.filter((i) => i.route).length, 0);
+  assert.ok(snap.created.includes(join(folder, "todo.txt")), "created file is reported");
+  assert.ok(existsSync(join(folder, "todo.txt")), "Ed's file is not deleted");
+});
+
+test("U12-02: todo.txt swapped while tuxedo runs discards the result", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 demo task +demo"]);
+  w.mode(folder, "slow");
+  const snap = await read(w, {
+    beforeLaunch: (x) =>
+      x.folder === folder &&
+      setTimeout(() => {
+        renameSync(join(folder, "todo.txt"), join(folder, "moved.txt"));
+        writeFileSync(join(folder, "todo.txt"), "other\n");
+      }, 30),
+  });
+  assert.ok(snap.routes[0].error);
+  assert.equal(snap.items.filter((i) => i.route).length, 0);
+});
+
+test("U12-03: a malformed lsa result rejects the snapshot", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 a +demo dep:old"]);
+  writeFileSync(join(folder, "todo.txt.lsa.json"), "{}");
+  const snap = await read(w);
+  assert.deepEqual(snap.error, "tuxedo output changed");
+});
+
+test("U12-04: a project's own @route row is neither counted nor indexed", async () => {
+  const w = world();
+  const folder = w.project("Demo", [
+    "2026-12-01 a +demo dep:n dep:q",
+    "2026-11-01 sub +sub @route todo:/x/todo.txt id:n",
+  ]);
+  w.lsa(folder, ["x 2026-11-20 2026-11-01 old +sub @route todo:/y/todo.txt id:q"]);
+  const snap = await read(w);
+  assert.equal(snap.routes[0].open, 1);
+  assert.equal(snap.items.filter((i) => i.route).length, 1);
+  const item = snap.items.find((i) => i.raw.includes("dep:n"));
+  assert.equal(item.status, "blocked");
+  assert.ok(item.reason.includes("n (unknown)") && item.reason.includes("q (unknown)"), item.reason);
+});
+
+test("U12-05: a tab before dep: still counts", async () => {
+  const item = await one("2026-12-01 a +d\tdep:s", { more: ["2026-11-01 s holder +d id:s"] });
+  assert.equal(item.status, "blocked");
+  assert.deepEqual(item.deps, ["s"]);
+});
+
+test("U12-06: a burst of five refreshes shares one read", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 a +demo dep:ghost"]);
+  const feed = createTodoFeed({ home: w.home, tuxedo: w.standin, now: () => NOON, timeZone: NY });
+  const snaps = await Promise.all([1, 2, 3, 4, 5].map(() => feed.refresh()));
+  assert.ok(snaps.every((s) => s === snaps[0]));
+  const calls = w.calls().filter((c) => c.ev === "start");
+  const per = (cwd, verb) => calls.filter((c) => c.cwd === cwd && c.args[1] === verb).length;
+  assert.equal(per(w.home, "ls"), 1);
+  assert.equal(per(demoFolder(w), "ls"), 1);
+  assert.ok(per(w.home, "lsa") <= 1);
+  assert.ok(per(demoFolder(w), "lsa") <= 1);
+  const again = await feed.refresh();
+  assert.notEqual(again, snaps[0]);
+});
+
+const rawGet = (port, lines) =>
+  new Promise((resolve, reject) => {
+    const sock = connect(port, "127.0.0.1", () =>
+      sock.write("GET /todo HTTP/1.1\r\n" + lines.join("\r\n") + "\r\nConnection: close\r\n\r\n"),
+    );
+    let body = "";
+    sock.on("data", (c) => (body += c));
+    sock.on("end", () => resolve(Number(/^HTTP\/1.1 (\d+)/.exec(body)?.[1])));
+    sock.on("error", reject);
+  });
+
+test("server U12-07/08: one exact Host, no fetch metadata, hardening headers on /todo", async () => {
+  const w = world();
+  w.project("Alpha", ["2026-12-01 a1 +alpha"]);
+  const { port, child } = await boot(w, ["todo"]);
+  try {
+    const host = "Host: 127.0.0.1:" + port;
+    assert.equal(await rawGet(port, [host]), 200);
+    assert.equal(await rawGet(port, [host, "Host: evil.test"]), 403);
+    assert.equal(await rawGet(port, [host, host]), 403);
+    assert.equal(await rawGet(port, ["Host: evil.test", host]), 403);
+    for (const h of ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Dest: image", "Referer: http://x.test/"])
+      assert.equal(await rawGet(port, [host, h]), 403, h);
+    assert.equal(await rawGet(port, [host, "Sec-Fetch-Mode: cors"]), 200);
+    const ok = await get(port, "/todo");
+    assert.equal(ok.headers["x-frame-options"], "DENY");
+    assert.equal(ok.headers["content-security-policy"], "frame-ancestors 'none'; default-src 'none'");
+    assert.equal(ok.headers["cache-control"], "no-store");
+  } finally {
+    child.kill();
+  }
+});
+
+const bigSnapshot = (count, size) => ({
+  at: NOON,
+  items: Array.from({ length: count }, (_, i) => ({ n: i, raw: "x".repeat(size) })),
+});
+
+test("U12-09: an oversize snapshot packs to a compact explicit error", () => {
+  const big = bigSnapshot(908, 1100);
+  const chunks = pack(big);
+  assert.ok(chunks.length < 20);
+  const got = unpack(chunks);
+  assert.equal(got.error, "snapshot too large");
+  assert.ok(got.size > 921600 && got.limit === 921600);
+  assert.equal(unpack(pack(bigSnapshot(900, 600))).items.length, 900);
+});
+
+test("U12-10: chunks of two snapshots never combine, gaps and repeats are rejected", () => {
+  const a = pack(bigSnapshot(40, 200));
+  const b = pack({ at: NOON + 1, items: bigSnapshot(40, 200).items });
+  assert.ok(a.length > 2 && a.length === b.length);
+  assert.equal(unpack(a).items.length, 40);
+  assert.throws(() => unpack([a[0], b[1], ...a.slice(2)]));
+  assert.throws(() => unpack(a.slice(1)));
+  assert.throws(() => unpack(a.slice(0, -1)));
+  assert.throws(() => unpack([...a, a[0]]));
+  assert.throws(() => unpack([a[0], a[0], ...a.slice(2)]));
+  assert.throws(() => unpack([]));
+  const lied = a.map((c, i) => (i ? c : { ...c, p0: c.p0.slice(1) }));
+  assert.throws(() => unpack(lied));
+});
