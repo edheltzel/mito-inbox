@@ -1198,6 +1198,120 @@ test("U12-21: a Personal note with a unique id gets no key", async () => {
   assert.equal(snap.items.find((i) => i.id === "solo").noteKey, null);
 });
 
+const httpTodo = async (w, env = {}) => {
+  const { port, child } = await boot(w, ["todo", "docs"], env);
+  try {
+    return unpack(JSON.parse((await get(port, "/todo")).body));
+  } finally {
+    child.kill();
+  }
+};
+
+test("U12-21: two routed projects sharing an id get no key over HTTP", async () => {
+  const w = world();
+  for (const [name, body] of [["Demo", "# Demo\n"], ["Other", "# Other\n"]]) {
+    const folder = w.project(name, ["2026-12-01 Task +" + name.toLowerCase() + " id:twice note:docs/plans/a.md"]);
+    mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+    writeFileSync(join(folder, "docs", "plans", "a.md"), body);
+  }
+  const snap = await httpTodo(w);
+  const twice = snap.items.filter((i) => i.id === "twice");
+  assert.equal(twice.length, 2);
+  assert.ok(twice.every((i) => i.noteKey === null));
+});
+
+test("U12-21: a Personal row without a note and a project row with one sharing an id get no key over HTTP", async () => {
+  const w = world();
+  w.addGlobal("2026-12-01 Personal id:plain");
+  const folder = w.project("Demo", ["2026-12-01 Task +demo id:plain note:docs/plans/a.md"]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# Demo\n");
+  const snap = await httpTodo(w);
+  assert.ok(snap.items.filter((i) => i.id === "plain").every((i) => i.noteKey === null));
+});
+
+test("U12-21: a unique routed id still gets a key over HTTP", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["2026-12-01 Task +demo id:solo note:docs/plans/a.md"]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# Demo\n");
+  const snap = await httpTodo(w);
+  assert.match(snap.items.find((i) => i.id === "solo").noteKey, /^[0-9a-f]{16}$/);
+});
+
+test("U12-20: root, Windows and UNC notes show as an outside last segment on decoded /todo", async () => {
+  const w = world();
+  w.project("Demo", [
+    "2026-12-01 Root +demo id:r note:/",
+    "2026-12-01 Win +demo id:w note:C:\\Work\\Résumé.md",
+    "2026-12-01 Fwd +demo id:f note:D:/Work/x.md",
+    "2026-12-01 Unc +demo id:u note:\\\\srv\\share\\Plan.md",
+  ]);
+  const snap = await httpTodo(w);
+  const by = (id) => snap.items.find((i) => i.id === id);
+  for (const [id, note] of [["r", "…/"], ["w", "…/Résumé.md"], ["f", "…/x.md"], ["u", "…/Plan.md"]]) {
+    assert.equal(by(id).note, note, id);
+    assert.equal(by(id).noteOutside, true, id);
+    assert.ok(by(id).raw.endsWith("note:" + note), by(id).raw);
+  }
+  for (const s of strings(snap)) assert.ok(!/[A-Za-z]:\\|\\\\srv/.test(s), s);
+});
+
+test("U12-20: equivalent spellings of the project and HOME display project-relative", async () => {
+  const w = world();
+  const folder = w.project("Demo", ["placeholder"]);
+  mkdirSync(join(folder, "docs", "plans"), { recursive: true });
+  writeFileSync(join(folder, "docs", "plans", "a.md"), "# a\n");
+  const link = join(w.root, "lnk");
+  symlinkSync(join(w.root, "repos"), link);
+  const alias = join(w.root, "homealias");
+  symlinkSync(w.home, alias);
+  const inHome = w.list(join(w.home, "Mine"), ["placeholder"]);
+  mkdirSync(join(inHome, "docs"), { recursive: true });
+  writeFileSync(join(inHome, "docs", "m.md"), "# m\n");
+  w.list(folder, [
+    "2026-12-01 Via link +demo id:l note:" + link + "/Demo/docs/../docs/plans/a.md",
+    "2026-12-01 Plain dots +demo id:d note:" + folder + "/docs/../docs/plans/a.md",
+  ]);
+  w.addGlobal("2026-11-01 Mine +mine @route todo:" + join(inHome, "todo.txt"));
+  w.list(inHome, ["2026-12-01 Via alias +mine id:h note:" + alias + "/Mine/docs/m.md"]);
+  const snap = await httpTodo(w, { HOME: alias });
+  const by = (id) => snap.items.find((i) => i.id === id);
+  assert.equal(by("l").note, "docs/plans/a.md");
+  assert.equal(by("l").noteOutside, false);
+  assert.ok(by("l").raw.endsWith("note:docs/plans/a.md"), by("l").raw);
+  assert.equal(by("d").note, "docs/plans/a.md");
+  assert.equal(by("d").noteOutside, false);
+  assert.equal(by("h").note, "docs/m.md");
+  assert.equal(by("h").noteOutside, false);
+  assert.ok(by("h").raw.endsWith("note:docs/m.md"), by("h").raw);
+});
+
+test("U12-20: the key file is published whole, never over a winner, and a loose state folder is not trusted", async () => {
+  const w = world();
+  w.project("Demo", ["2026-12-01 Alpha +demo id:a"]);
+  const idIn = async (stateDir) => (await read(w, { stateDir })).routes[0].id;
+  const fresh = join(w.root, "fresh");
+  await idIn(fresh);
+  assert.equal(lstatSync(fresh).mode & 0o777, 0o700);
+  assert.deepEqual(readdirSync(fresh), ["route.key"]);
+  assert.match(readFileSync(join(fresh, "route.key"), "utf8"), /^[0-9a-f]{64}\n$/);
+  const open = join(w.root, "open");
+  mkdirSync(open, { mode: 0o755 });
+  chmodSync(open, 0o755);
+  const mine = "b".repeat(64) + "\n";
+  writeFileSync(join(open, "route.key"), mine, { mode: 0o600 });
+  const a = await idIn(open);
+  assert.notEqual(a, (await read(w, { stateDir: join(w.root, "again") })).routes[0].id);
+  const trusted = join(w.root, "trusted");
+  mkdirSync(trusted, { mode: 0o700 });
+  writeFileSync(join(trusted, "route.key"), mine, { mode: 0o600 });
+  const b = await idIn(trusted);
+  chmodSync(open, 0o700);
+  assert.notEqual(a, b);
+  assert.equal(readFileSync(join(trusted, "route.key"), "utf8"), mine);
+});
+
 const strings = (value, out = []) => {
   if (typeof value === "string") out.push(value);
   else if (Array.isArray(value)) value.forEach((v) => strings(v, out));
