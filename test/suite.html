@@ -2891,6 +2891,9 @@ const S = {
   async GS07P() { return S.GS07("page"); },
   async GS07C() { return S.GS07("context"); },
   async GS08() {
+    const style = document.createElement("style");
+    style.textContent = findCss(manifest);
+    document.head.appendChild(style);
     const app = document.getElementById("app");
     app.style.width = "360px";
     try {
@@ -2909,7 +2912,17 @@ const S = {
       const inside = g.left >= band.left && g.right <= head.left + 28 && head.right <= band.right + 0.5;
       const tag = sRows("Running")[0].querySelector(".type").getBoundingClientRect();
       const gap = Math.round(tag.left - r.right);
-      return { ok: out.length === 0 && !scrolls && aligned && inside && gap >= 6 && gap <= 8, detail: JSON.stringify({ out: out.slice(0, 4), scrolls, aligned, inside, gap, g: [g.left, g.right], r: [r.left, r.right], band: [band.left, band.right] }) };
+      const gapOf = () => Math.round(sRows("Running")[0].querySelector(".type").getBoundingClientRect().left - sRows("Running")[0].querySelector(".pick .box").getBoundingClientRect().right);
+      sPick("Running").click(); await wait();
+      const cleared = !document.querySelector(".threads.picking");
+      const row = sRows("Running")[0].querySelector(".pick");
+      row.focus();
+      const focused = document.activeElement === row;
+      const focusGap = gapOf();
+      row.blur();
+      const rules = [...document.styleSheets].flatMap((sh) => [...sh.cssRules]).filter((r) => r.selectorText && /:hover/.test(r.selectorText) && /\.mail(?![\w-])/.test(r.selectorText) && r.style.paddingLeft === "20px");
+      const hover = rules.length > 0;
+      return { ok: out.length === 0 && !scrolls && aligned && inside && gap >= 6 && gap <= 8 && cleared && focused && focusGap >= 6 && focusGap <= 8 && hover, detail: JSON.stringify({ out: out.slice(0, 4), scrolls, aligned, inside, gap, cleared, focused, focusGap, hover, g: [g.left, g.right], r: [r.left, r.right], band: [band.left, band.right] }) };
     } finally {
       app.style.width = "";
     }
