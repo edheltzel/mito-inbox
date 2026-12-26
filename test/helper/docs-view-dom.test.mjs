@@ -78,6 +78,27 @@ test(
 );
 
 test(
+  "F9: a spent Muse number stays disabled after Plans, Handoffs, Plans",
+  { skip: !ready },
+  async () => {
+    const log = await runEntry("docs-view-muse.entry.mjs");
+    assert.equal(log.error, undefined, log.error);
+    assert.deepEqual(log["after tab round trip"], { disabled: true, calls: ["NA1", "NB"] });
+  },
+);
+
+test(
+  "F10: the spent set never outgrows the current snapshot",
+  { skip: !ready },
+  async () => {
+    const log = await runEntry("docs-view-muse.entry.mjs");
+    assert.equal(log.error, undefined, log.error);
+    assert.deepEqual(log["after many snapshots"], { size: 1 });
+    assert.deepEqual(log["after A removed"], { size: 1 });
+  },
+);
+
+test(
   "R8-03: with real Preact each tab keeps its own open file across tab switches",
   { skip: !ready },
   async () => {

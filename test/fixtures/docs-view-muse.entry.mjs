@@ -3,7 +3,7 @@ import * as hooks from "preact/hooks";
 import { docsViewImpl, useDocsSelections } from "docs-view";
 
 const twin = (id, n) => ({ id, name: id + ".md", where: "docs/plans/" + id + ".md", text: "# " + id + "\n", n });
-const make = (nA) => ({
+const make = (nA, onlyB) => ({
   data: {
     muse: { token: "TOKEN" },
     routes: [
@@ -12,7 +12,7 @@ const make = (nA) => ({
         name: "M",
         route: "r",
         plans: [
-          { id: "pA", name: "A.human.md", where: "docs/plans/A.human.md", text: "# A\n", twin: twin("tA", nA) },
+          ...(onlyB ? [] : [{ id: "pA", name: "A.human.md", where: "docs/plans/A.human.md", text: "# A\n", twin: twin("tA", nA) }]),
           { id: "pB", name: "B.human.md", where: "docs/plans/B.human.md", text: "# B\n", twin: twin("tB", "NB") },
         ],
       },
@@ -20,18 +20,21 @@ const make = (nA) => ({
   },
 });
 const calls = [];
-function Parent({ data }) {
+let docsStore;
+function Parent({ data, view }) {
   const docs = useDocsSelections(hooks);
+  docsStore = docs;
   return docsViewImpl(() => ({
     h,
     hooks,
-    view: "plans",
+    view,
     snapshot: data,
+    spent: docs.spent,
     copy() {},
     icon: () => null,
     button: (p, ...k) => h("button", p, ...k),
-    selection: docs.get("plans"),
-    select: (v) => docs.set("plans", v),
+    selection: docs.get(view),
+    select: (v) => docs.set(view, v),
     intent: async (...a) => {
       calls.push(a[1].n);
       return { ok: true };
@@ -40,8 +43,8 @@ function Parent({ data }) {
 }
 const root = document.getElementById("app");
 const tick = () => new Promise((r) => setTimeout(r, 20));
-const show = (data) => {
-  render(h(Parent, { data }), root);
+const show = (data, view = "plans") => {
+  render(h(Parent, { data, view }), root);
   return tick();
 };
 const find = (label) => [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
@@ -71,8 +74,21 @@ try {
   find("Open in Muse").click();
   await tick();
   state("A pressed again");
+  await show(make("NA1"), "handoffs");
+  await show(make("NA1"), "plans");
+  state("after tab round trip");
   await show(make("NA2"));
   state("fresh number");
+  const size = () => (docsStore.spent && docsStore.spent.size ? docsStore.spent.size() : -1);
+  for (let i = 0; i < 30; i++) {
+    await show(make("NX" + i));
+    find("Open in Muse").click();
+    await tick();
+  }
+  await show(make("NFRESH"));
+  log.push(["after many snapshots", { size: size() }]);
+  await show(make("NFRESH", true));
+  log.push(["after A removed", { size: size() }]);
 } catch (error) {
   log.push(["error", String(error && error.message)]);
 }
