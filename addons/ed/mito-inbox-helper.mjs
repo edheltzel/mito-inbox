@@ -549,7 +549,7 @@ const routeIdFor = (stateDir) => (folder) =>
 const PRIVATE = new WeakMap();
 const PERSONAL = Symbol("personal");
 const PATH_TOKEN =
-  /(^|[\s:=(,"'])(?:file:\/\/)?((?:~\/|\/+)[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
+  /(^|[\s:=(,"'])([Ff][Ii][Ll][Ee]:\/\/(?:localhost)?)?((?:~\/|\/+)[^\s"'),;]*|[A-Za-z]:[\\/][^\s"'),;]*|\\\\[^\s"'),;]+)/g;
 const PATH_KEYS = new Set(["note", "report"]);
 const FOREIGN = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
@@ -607,7 +607,7 @@ function showPath(path, folders, homes) {
   return { text: "…/" + basename(abs), outside: true };
 }
 
-const URL_TOKEN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*$/;
+const URL_TOKEN = /^(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*$/;
 
 function urlSpans(text) {
   const spans = [];
@@ -627,14 +627,19 @@ function urlSpans(text) {
 
 function scrubText(text, folders, homes, found) {
   const spans = urlSpans(text);
-  return text.replace(PATH_TOKEN, (whole, lead, path, offset) => {
+  return text.replace(PATH_TOKEN, (whole, lead, fileLead, raw, offset) => {
     const at = offset + lead.length;
+    let path = raw;
+    if (fileLead)
+      try {
+        path = decodeURIComponent(raw);
+      } catch {}
     if (spans.some(([a, b]) => at >= a && at < b)) return whole;
     if (/^\/+$/.test(path) && /\s/.test(lead) && path !== "/") return whole;
     if (path === "/" && /\s/.test(lead)) return whole;
     const shown = showPath(path, folders, homes);
     if (found && shown.outside) found.outside = true;
-    return lead + shown.text;
+    return lead + (fileLead ? shown.text.replace(/\s/g, encodeURIComponent) : shown.text);
   });
 }
 
