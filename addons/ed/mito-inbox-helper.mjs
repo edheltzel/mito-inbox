@@ -472,14 +472,14 @@ const mineOnly = (st) =>
 
 function readKey(file) {
   const st = lstatSync(file);
-  if (!st.isFile() || !mineOnly(st) || (st.mode & 0o777) !== 0o600) return null;
+  if (!st.isFile() || !mineOnly(st) || (st.mode & 0o7777) !== 0o600) return null;
   const text = readFileSync(file, "utf8").trim();
   return /^[0-9a-f]{64}$/.test(text) ? Buffer.from(text, "hex") : null;
 }
 
 function privateDir(dir) {
   const st = lstatSync(dir);
-  return st.isDirectory() && mineOnly(st) && (st.mode & 0o777) === 0o700;
+  return st.isDirectory() && mineOnly(st) && (st.mode & 0o7777) === 0o700;
 }
 
 function publishKey(dir, file) {
@@ -513,8 +513,14 @@ function publishKey(dir, file) {
   }
 }
 
-function stateKey(dir) {
-  if (!dir) return loose;
+const plainDir = (dir) => {
+  const cut = dir.replace(/(?:[\\/]+\.)*[\\/]*$/, "");
+  return cut || (/^[\\/]/.test(dir) ? dir[0] : ".");
+};
+
+function stateKey(given) {
+  if (!given) return loose;
+  const dir = plainDir(given);
   if (keys.has(dir)) return keys.get(dir);
   let key = loose;
   const file = join(dir, KEY_FILE);
@@ -534,7 +540,7 @@ function stateKey(dir) {
 }
 
 export function defaultStateDir(env = process.env) {
-  if (env.MITO_HELPER_STATE) return env.MITO_HELPER_STATE;
+  if (env.MITO_HELPER_STATE) return plainDir(env.MITO_HELPER_STATE);
   return env.HOME ? join(env.HOME, ".local", "state", "mito-inbox") : null;
 }
 
@@ -601,15 +607,31 @@ function showPath(path, folders, homes) {
   return { text: "…/" + basename(abs), outside: true };
 }
 
+const URL_TOKEN = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/\S*$/;
+
+function urlSpans(text) {
+  const spans = [];
+  for (const m of text.matchAll(/\S+/g)) {
+    const tag = /^[^\s:]+:(?=\S)/.exec(m[0]);
+    const starts =
+      tag && PATH_KEYS.has(tag[0].slice(0, -1).toLowerCase()) ? [tag[0].length] : [0];
+    if (tag && !starts.includes(tag[0].length)) starts.push(tag[0].length);
+    for (const s of starts)
+      if (URL_TOKEN.test(m[0].slice(s))) {
+        spans.push([m.index + s, m.index + m[0].length]);
+        break;
+      }
+  }
+  return spans;
+}
+
 function scrubText(text, folders, homes, found) {
+  const spans = urlSpans(text);
   return text.replace(PATH_TOKEN, (whole, lead, path, offset) => {
+    const at = offset + lead.length;
+    if (spans.some(([a, b]) => at >= a && at < b)) return whole;
     if (/^\/+$/.test(path) && /\s/.test(lead) && path !== "/") return whole;
     if (path === "/" && /\s/.test(lead)) return whole;
-    if (lead === ":" && path.startsWith("//")) {
-      const key = /([A-Za-z][\w.+-]*)$/.exec(text.slice(0, offset))?.[1];
-      if (key && !PATH_KEYS.has(key.toLowerCase()) && /^[A-Za-z][\w.+-]*$/.test(key))
-        return whole;
-    }
     const shown = showPath(path, folders, homes);
     if (found && shown.outside) found.outside = true;
     return lead + shown.text;
