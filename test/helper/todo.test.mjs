@@ -43,6 +43,7 @@ const perfTest = (name, fn) =>
     fn,
   );
 
+const HELPER_URL = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).href;
 const HELPER = new URL("../../addons/ed/mito-inbox-helper.mjs", import.meta.url).pathname;
 const NY = "America/New_York";
 const NOON = Date.UTC(2026, 11, 25, 17, 0, 0);
@@ -2700,8 +2701,9 @@ test("U12-65: a value that starts with an ellipsis is final", () => {
   assert.equal(out.items[0].raw, "x note:…/draft-~?");
 });
 
-const fuzzTokens = (count, folder, home) => {
-  let seed = 12345;
+const SEEDS = [12345, 42, 1, 3735928559];
+
+const fuzzTokens = (count, folder, home, seed) => {
   const next = (n) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed % n;
@@ -2780,11 +2782,11 @@ const fuzzTokens = (count, folder, home) => {
   return out;
 };
 
-const fuzzCheck = (count) => {
+const fuzzCheck = (count, seed) => {
   const { w, folder } = demoWorld();
   const homes = helper.homesOf(w.home);
   const diffs = [];
-  for (const x of fuzzTokens(count, folder, w.home)) {
+  for (const x of fuzzTokens(count, folder, w.home, seed)) {
     const once = helper.wire({ items: [{ note: x }] }, homes).items[0].note;
     const twice = helper.wire({ items: [{ note: once }] }, homes).items[0].note;
     if (once !== twice) diffs.push(["wire twice", x, once, twice]);
@@ -2795,20 +2797,17 @@ const fuzzCheck = (count) => {
   return diffs;
 };
 
-test("U12-65: wire is a fixed point on 5,000 deterministic mixed tokens", () => {
-  const diffs = fuzzCheck(5000);
-  assert.deepEqual(diffs.slice(0, 3), []);
-  assert.equal(diffs.length, 0);
-});
-
-perfTest(
-  "perf: U12-65: wire is a fixed point on 40,000 deterministic mixed tokens",
-  () => {
-    const diffs = fuzzCheck(40000);
+for (const seed of SEEDS) {
+  test("U12-65: wire is a fixed point on 5,000 deterministic mixed tokens, seed " + seed, () => {
+    const diffs = fuzzCheck(5000, seed);
     assert.deepEqual(diffs.slice(0, 3), []);
-    assert.equal(diffs.length, 0);
-  },
-);
+  });
+
+  perfTest("perf: U12-65: wire is a fixed point on 100,000 deterministic mixed tokens, seed " + seed, () => {
+    const diffs = fuzzCheck(100000, seed);
+    assert.deepEqual(diffs.slice(0, 3), []);
+  });
+}
 
 for (const [label, build, note, outside] of [
   [
@@ -2846,3 +2845,87 @@ for (const [label, build, note, outside] of [
     assert.equal(item.noteOutside, outside);
   });
 }
+
+const wireTwice = (snap, w, times) => {
+  let cur = snap;
+  for (let i = 0; i < times; i++) cur = helper.wire(cur, helper.homesOf(w.home));
+  return cur;
+};
+
+for (const [label, value, note] of [
+  ["a pipe then a home path", "…|~/secret/file", "…/file"],
+  ["an equals then a user home", "…=~guest/secret/file", "…/file"],
+  ["a pipe then a system home", "…|/home/guest/private", "…/private"],
+  ["a segment then a pipe then a path", "…/a|/tmp/private/doc", "…/doc"],
+  ["a tilde in the segment", "…/~guest/secret", "…/secret"],
+]) {
+  test("U12-67: an ellipsis before " + label + " is shortened", async () => {
+    const { item } = await rowFor(() => "note:" + value);
+    assert.equal(item.note, note);
+    assert.equal(item.noteOutside, true);
+  });
+}
+
+test("U12-67: a generated marker stays as written", async () => {
+  const { item } = await rowFor(() => "note:…/plain");
+  assert.equal(item.note, "…/plain");
+});
+
+test("U12-68: matched closers stay together across three passes", async () => {
+  const { item, snap, w } = await rowFor(() => "note:~/a[]]]");
+  assert.equal(item.note, "~/a[]]]");
+  assert.equal(item.noteOutside, false);
+  const again = wireTwice(snap, w, 3);
+  assert.equal(again.items[0].note, "~/a[]]]");
+  assert.equal(again.items[0].raw, snap.items[0].raw);
+});
+
+for (const [label, tail] of [["a query", "?x=…/a"], ["a fragment", "#…/b"]]) {
+  test("U12-69: a marker in " + label + " does not replace the file name", async () => {
+    const { item } = await rowFor((w, f) => "note:file://" + f + "/readme.md" + tail);
+    assert.equal(item.note, "readme.md");
+    assert.equal(item.noteOutside, false);
+  });
+}
+
+for (const n of [31, 32, 33, 34]) {
+  test("U12-70: a cap-exhausted escape in a file path stays sensitive at depth " + n, async () => {
+    const { item } = await rowFor((w, f) => "note:file://" + f + "/one%23a" + E(n, "7C") + "/../two");
+    assert.equal(item.note, "…/two");
+    assert.equal(item.noteOutside, true);
+  });
+}
+
+test("U12-71: long input with nested escapes stays under 64 steps per byte", () => {
+  const token = "/~" + E(96, "41") + "x".repeat(65536 - 2 - 96 * 3 + 2 * 0 - 0);
+  const text = token.slice(0, 65536).padEnd(65536, "x");
+  helper.scrubWork.steps = 0;
+  helper.scrubText(text, [], ["/tmp"], {}, false);
+  assert.equal(text.length, 65536);
+  assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+});
+
+test("U12-72: ancestor probes stay linear in the input length", async () => {
+  const real = fsmod.realpathSync.native;
+  let chars = 0;
+  fsmod.realpathSync.native = (p, ...rest) => {
+    chars += String(p).length;
+    return real(p, ...rest);
+  };
+  try {
+    const probe = await import(HELPER_URL + "?probe-" + Math.random());
+    const costs = [];
+    for (const n of [512, 1024, 2000]) {
+      const text = "/tmp/u12missing/" + "a/".repeat(n) + "x";
+      chars = 0;
+      probe.scrubWork.steps = 0;
+      probe.scrubText(text, [], ["/tmp"], {}, false);
+      assert.ok(chars <= 64 * text.length, n + ": " + chars + " characters probed");
+      assert.ok(probe.scrubWork.steps >= chars / 2, n + ": probes not charged");
+      costs.push(probe.scrubWork.steps / text.length);
+    }
+    assert.ok(Math.max(...costs) <= 64, "steps per byte " + costs);
+  } finally {
+    fsmod.realpathSync.native = real;
+  }
+});
