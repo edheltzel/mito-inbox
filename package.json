@@ -11,6 +11,7 @@
     "check": "node scripts/check-size.mjs && node scripts/check-docs.mjs && node scripts/check-public.mjs && node scripts/check-install.mjs",
     "test:clean": "sh test/run.sh clean",
     "test:helper": "node --test test/helper/*.test.mjs",
+    "test:perf": "MITO_PERF=1 node --test --test-name-pattern=perf: test/helper/todo.test.mjs",
     "install:morph": "node scripts/install.mjs",
     "pack": "node scripts/build.mjs && node scripts/pack.mjs",
     "format": "prettier --write src scripts",

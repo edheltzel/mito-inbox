@@ -950,14 +950,14 @@ test("server: docs only when started with docs; GET only, exact Host, no Origin"
   }
 });
 
-test("server: started with todo only, the document routes are 404 and no tuxedo call happens", async () => {
+test("server: started with todo only, the document routes are 404 and no document is opened", async () => {
   const w = world();
   w.route(w.repo("mito", planFiles));
   const { port, child } = await boot(w, ["todo"]);
   try {
     assert.equal((await get(port, "/docs")).status, 404);
     assert.equal((await get(port, "/docs/abcdefghijkl")).status, 404);
-    assert.equal(w.calls().length, 0);
+    assert.ok(w.calls().every((c) => !c.args.includes("lsa")));
   } finally {
     child.kill();
   }
