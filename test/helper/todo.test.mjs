@@ -2866,7 +2866,7 @@ for (const [label, value, note] of [
   });
 }
 
-test("U12-67: a generated marker stays as written", async () => {
+test("U12-67: a generated marker stays as written (control: passes on parent)", async () => {
   const { item } = await rowFor(() => "note:…/plain");
   assert.equal(item.note, "…/plain");
 });
@@ -2889,7 +2889,8 @@ for (const [label, tail] of [["a query", "?x=…/a"], ["a fragment", "#…/b"]])
 }
 
 for (const n of [31, 32, 33, 34]) {
-  test("U12-70: a cap-exhausted escape in a file path stays sensitive at depth " + n, async () => {
+  const control = n < 33 ? " (control: passes on parent)" : "";
+  test("U12-70: a cap-exhausted escape in a file path stays sensitive at depth " + n + control, async () => {
     const { item } = await rowFor((w, f) => "note:file://" + f + "/one%23a" + E(n, "7C") + "/../two");
     assert.equal(item.note, "…/two");
     assert.equal(item.noteOutside, true);
@@ -2928,4 +2929,99 @@ test("U12-72: ancestor probes stay linear in the input length", async () => {
   } finally {
     fsmod.realpathSync.native = real;
   }
+});
+
+test("U12-73: a configured home hidden in an intermediate decode is still found", () => {
+  const out = helper.scrubText("abc%2Fhome%2541/test", [], ["/home%41"], { outside: false }, false);
+  assert.equal(out, "…/test");
+});
+
+test("U12-73: the same home inside a URL is shortened", () => {
+  const found = { outside: false };
+  const out = helper.scrubText("https://example.org%2Fhome%2541/secret", [], ["/home%41"], found, false);
+  assert.ok(!out.includes("secret/") && out.startsWith("…/"), out);
+  assert.equal(found.outside, true);
+});
+
+for (const [label, wrap] of [["brackets", ["[", "]"]], ["parentheses", ["(", ")"]]]) {
+  test("U12-74: a wrapped project file name keeps its directory, " + label, async () => {
+    const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/" + wrap[0] + "file:docs/readme.md" + wrap[1]);
+    assert.equal(item.noteOutside, false);
+    assert.ok(item.note.includes("docs/readme.md"), item.note);
+    assert.ok(!item.note.startsWith("…"), item.note);
+    assert.deepEqual(wireTwice(snap, w, 2), snap);
+  });
+}
+
+test("U12-74: a project name with a file: key part is not reread as a URL", async () => {
+  const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/note:file:a/b");
+  assert.equal(item.noteOutside, false);
+  assert.ok(item.note.includes("a/b"), item.note);
+  assert.deepEqual(wireTwice(snap, w, 2), snap);
+});
+
+for (const n of [31, 32, 33]) {
+  test("U12-75: a slashless file: value stays under 64 steps per byte at depth " + n, () => {
+    const text = ("file:" + E(n, "41")).padEnd(65536, "x");
+    helper.scrubWork.steps = 0;
+    helper.scrubText(text, [], ["/tmp"], {}, false);
+    assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+  });
+}
+
+const withNative = async (failFor, run) => {
+  const real = fsmod.realpathSync.native;
+  fsmod.realpathSync.native = (p, ...rest) => {
+    if (failFor(String(p))) throw Object.assign(new Error("EINTR"), { code: "EINTR" });
+    return real(p, ...rest);
+  };
+  try {
+    return await run(await import(HELPER_URL + "?native-" + Math.random()));
+  } finally {
+    fsmod.realpathSync.native = real;
+  }
+};
+
+const aliasWorld = () => {
+  const D = fsmod.mkdtempSync(join("/tmp", "u18demo-"));
+  const P = join(D, "project");
+  fsmod.mkdirSync(join(P, "folder"), { recursive: true });
+  fsmod.symlinkSync(P, join(D, "alias"));
+  return { D, P };
+};
+
+test("U12-76: a resolvable symlink child survives a transient failure on its parent", async () => {
+  const { D, P } = aliasWorld();
+  try {
+    const found = { outside: false };
+    const out = await withNative(
+      (p) => p === join(D, "alias"),
+      (probe) => probe.scrubText(D + "/alias/folder", [P], [join(D, "h")], found, false),
+    );
+    assert.equal(out, "folder");
+    assert.equal(found.outside, false);
+  } finally {
+    fsmod.rmSync(D, { recursive: true, force: true });
+  }
+});
+
+test("U12-76: a contradicting probe falls back to the conservative display (control: passes on parent)", async () => {
+  const { D, P } = aliasWorld();
+  try {
+    const found = { outside: false };
+    const out = await withNative(
+      (p) => p === join(D, "alias"),
+      (probe) => probe.scrubText(D + "/alias/missing/x", [P], [join(D, "h")], found, false),
+    );
+    assert.equal(out, "…/x");
+    assert.equal(found.outside, true);
+  } finally {
+    fsmod.rmSync(D, { recursive: true, force: true });
+  }
+});
+
+test("U12-77: an ellipsis value with a trailing tilde keeps its transformation (control: passes on parent)", () => {
+  const out = helper.scrubText("…/draft-~?", [], ["/ed/home"], { outside: false }, false);
+  assert.equal(out, "…/~?");
+  assert.equal(helper.scrubText(out, [], ["/ed/home"], { outside: false }, false), out);
 });
