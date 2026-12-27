@@ -2701,7 +2701,7 @@ test("U12-65: a value that starts with an ellipsis is final", () => {
   assert.equal(out.items[0].raw, "x note:…/~?");
 });
 
-const SEEDS = [12345, 42, 1, 3735928559];
+const SEEDS = [12345, 42, 1, 3735928559, 88442211, 190019];
 
 const fuzzTokens = (count, folder, home, seed) => {
   const next = (n) => {
@@ -3066,3 +3066,63 @@ test("U12-77: an ellipsis value with a trailing tilde keeps its transformation (
   assert.equal(out, "…/~?");
   assert.equal(helper.scrubText(out, [], ["/ed/home"], { outside: false }, false), out);
 });
+
+for (const [label, value] of [
+  ["a hyphen and a tilde", "(draft-~)"],
+  ["brackets", "[draft-~]"],
+  ["a pipe and a tilde", "(|~)"],
+]) {
+  test("U12-78: a wrapped " + label + " in a project folder is a fixed point", async () => {
+    const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/" + value);
+    assert.equal(item.noteOutside, false);
+    assert.ok(item.note.includes("~"), item.note);
+    assert.ok(!item.note.startsWith("…") && !item.note.includes("(…"), item.note);
+    assert.deepEqual(wireTwice(snap, w, 2), snap);
+  });
+}
+
+test("U12-78: a query-free file URL with encoded wrappers is a fixed point", () => {
+  const { w, folder } = demoWorld();
+  const homes = helper.homesOf(w.home);
+  const once = helper.scrubText("file://" + folder + "/<%3F%7C~]%3E.", [folder], homes, { outside: false }, false);
+  assert.equal(helper.wire({ items: [{ note: once }] }, homes).items[0].note, once);
+});
+
+test("U12-79: a project file name with file: after a plus is kept as written", async () => {
+  const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/docs/x+file:demo.md");
+  assert.equal(item.note, "docs/x+file:demo.md");
+  assert.equal(item.noteOutside, false);
+  assert.deepEqual(wireTwice(snap, w, 2), snap);
+});
+
+test("U12-79: a home file name with file: after a bang is kept as written", async () => {
+  const { item, snap, w } = await rowFor((x) => "note:" + x.home + "/Documents/draft!file:abc");
+  assert.equal(item.note, "~/Documents/draft!file:abc");
+  assert.equal(item.noteOutside, false);
+  assert.deepEqual(wireTwice(snap, w, 2), snap);
+});
+
+for (const [label, build] of [
+  ["a query", (e) => ("file:" + e).padEnd(65534, "x") + "?z"],
+  ["a fragment", (e) => ("file:" + e).padEnd(65535, "x") + "#"],
+  ["a plus", (e) => ("file:+" + e).padEnd(65536, "x")],
+]) {
+  test("U12-80: a slashless file: value with " + label + " stays under 64 steps per byte", () => {
+    const text = build(E(32, "41"));
+    helper.scrubWork.steps = 0;
+    helper.scrubText(text, [], ["/tmp"], {}, false);
+    assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+  });
+}
+
+for (const [label, build] of [
+  ["plain", (e) => e.padEnd(65536, "x")],
+  ["with file:", (e) => ("file:" + e).padEnd(65536, "x")],
+]) {
+  test("U12-81: a percent home stays under 64 steps per byte, " + label, () => {
+    const text = build(E(32, "41"));
+    helper.scrubWork.steps = 0;
+    helper.scrubText(text, [], ["/h%41"], {}, false);
+    assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+  });
+}
