@@ -2728,6 +2728,14 @@ const fuzzTokens = (count, folder, home, seed) => {
     "(",
     "[",
     "`",
+    folder + "/+(",
+    folder + "/@[",
+    folder + "/key:(",
+    folder + "/+file:(",
+    home + "/id:{",
+    "+(",
+    "key:(",
+    "@[",
   ];
   const fragments = [
     "%25",
@@ -3124,5 +3132,26 @@ for (const [label, build] of [
     helper.scrubWork.steps = 0;
     helper.scrubText(text, [], ["/h%41"], {}, false);
     assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+  });
+}
+
+for (const [label, value, has] of [
+  ["a tag then an opener", "+(file:a/b)", "a/b"],
+  ["an at tag then an opener", "@(file:a/b)", "a/b"],
+  ["a key then an opener (control: passes on parent)", "key:(file:a/b)", "a/b"],
+  ["a key then wrapped tilde", "key:(draft-~)", "draft-~"],
+  ["a tag then wrapped tilde", "+(draft-~)", "draft-~"],
+  ["an at tag then wrapped tilde", "@[draft-~]", "draft-~"],
+  ["a tag, a key and wrapped tilde", "+key:(draft-~)", "draft-~"],
+]) {
+  test("U12-82/83: a project name with " + label + " keeps its directory and is stable", async () => {
+    const { item, snap, w, folder } = await rowFor((x, f) => "note:" + f + "/" + value);
+    assert.equal(item.noteOutside, false);
+    assert.ok(item.note.includes(has), item.note);
+    assert.ok(!item.note.includes("…"), item.note);
+    assert.deepEqual(wireTwice(snap, w, 2), snap);
+    const homes = helper.homesOf(w.home);
+    const first = helper.scrubText(folder + "/" + value, [folder], homes, { outside: false }, false);
+    assert.equal(helper.wire({ items: [{ note: first }] }, homes).items[0].note, first);
   });
 }
