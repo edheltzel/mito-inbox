@@ -2733,6 +2733,9 @@ const fuzzTokens = (count, folder, home, seed) => {
     folder + "/key:(",
     folder + "/+file:(",
     home + "/id:{",
+    home + "/@(",
+    home + "/+(",
+    home + "/key:(",
     "+(",
     "key:(",
     "@[",
@@ -2792,6 +2795,7 @@ const fuzzTokens = (count, folder, home, seed) => {
 
 const fuzzCheck = (count, seed) => {
   const { w, folder } = demoWorld();
+  for (const name of ["@(.", "+(.", "key:(."]) fsmod.symlinkSync(name, join(w.home, name));
   const homes = helper.homesOf(w.home);
   const diffs = [];
   for (const x of fuzzTokens(count, folder, w.home, seed)) {
@@ -3155,3 +3159,25 @@ for (const [label, value, has] of [
     assert.equal(helper.wire({ items: [{ note: first }] }, homes).items[0].note, first);
   });
 }
+
+test("U12-87: a home file name with a tag and an opener survives a symlink loop on the second pass", () => {
+  const H = fsmod.mkdtempSync(join("/tmp", "u12-home-"));
+  try {
+    const note = H + "/@(file:demo.md)";
+    fsmod.writeFileSync(note, "hello");
+    fsmod.symlinkSync("@(.", H + "/@(.");
+    const homes = helper.homesOf(H);
+    const once = helper.wire({ items: [{ note }] }, homes);
+    const twice = helper.wire(once, homes);
+    assert.equal(once.items[0].note, "~/@(file:demo.md)");
+    assert.equal(twice.items[0].note, "~/@(file:demo.md)");
+  } finally {
+    fsmod.rmSync(H, { recursive: true, force: true });
+  }
+});
+
+test("U12-87: a home file name with file: after a plus is kept as written", async () => {
+  const { item, snap, w } = await rowFor((x) => "note:" + x.home + "/+file:demo.md");
+  assert.equal(item.note, "~/+file:demo.md");
+  assert.deepEqual(wireTwice(snap, w, 2), snap);
+});
