@@ -593,13 +593,21 @@ export function homesOf(home) {
 
 const within = (root, path) => path === root || path.startsWith(root + sep);
 
+const ABSENT = new Set(["ENOENT", "ENOTDIR"]);
+
 function canon(path) {
   const abs = resolve(path);
+  scrubWork.steps += abs.length + 1;
+  try {
+    return real(abs);
+  } catch (e) {
+    if (!ABSENT.has(e?.code)) return null;
+  }
   const parts = abs.split(sep);
   const prefix = (k) => parts.slice(0, k).join(sep) || sep;
   let best = null;
   let lo = 1;
-  let hi = parts.length;
+  let hi = parts.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const head = prefix(mid);
@@ -607,14 +615,15 @@ function canon(path) {
     try {
       best = { k: mid, at: real(head) };
       lo = mid + 1;
-    } catch {
+    } catch (e) {
+      if (!ABSENT.has(e?.code)) return null;
       hi = mid - 1;
     }
   }
   return best ? join(best.at, ...parts.slice(best.k)) : abs;
 }
 
-const spellings = (path) => [...new Set([resolve(path), canon(path)])];
+const spellings = (path) => [...new Set([resolve(path), canon(path)].filter(Boolean))];
 
 const lastSeg = (path) => {
   scrubWork.steps += path.length;
@@ -641,7 +650,7 @@ const shown = (prefix, rest) =>
   ABS_START.test(rest)
     ? { text: "…/" + lastSeg(rest), outside: false }
     : {
-        text: prefix + rest.replace(/(?<=.)file:/gi, (m) => m.slice(0, -1) + "%3A"),
+        text: prefix + rest.replace(/(?<=^|[:(\[{<`"',;!?+@])file:/gi, "./$&"),
         outside: false,
       };
 
@@ -656,7 +665,9 @@ function showPath(path, ctx) {
       : path.startsWith("~/")
         ? resolve(homes[0], path.slice(2))
         : resolve(path);
-  const seen = spellings(abs);
+  const here0 = canon(abs);
+  if (here0 === null) return { text: "…/" + lastSeg(abs), outside: true };
+  const seen = [...new Set([abs, here0])];
   for (const folder of folders)
     for (const root of spellings(folder))
       for (const here of seen)
@@ -752,10 +763,16 @@ function decodeRun(run) {
   return out;
 }
 
-function decodeAll(value, homes) {
+let memo = { key: null, homes: null, core: null };
+
+function decodeCore(value, homes) {
+  const homesKey = homes.join("\0");
+  if (memo.key === value && memo.homes === homesKey) return memo.core;
+  const escHome = homes.some((h) => h.includes("%"));
   let text = value;
   let capped = false;
-  scrubWork.steps += text.length * 2;
+  let hidden = false;
+  scrubWork.steps += text.length;
   for (let pass = 0; text.includes("%"); pass++) {
     scrubWork.steps += text.length;
     const next = text.replace(ESCAPES, decodeRun);
@@ -765,11 +782,26 @@ function decodeAll(value, homes) {
       break;
     }
     text = next;
+    if (escHome && !hidden) {
+      scrubWork.steps += text.length * homes.length;
+      hidden = homes.some((h) => h.length > 1 && text.includes(h));
+    }
   }
-  scrubWork.steps += text.length * 2;
-  const sensitive = capped || sensitiveText(value, homes) || sensitiveText(text, homes);
-  const unsafe = capped || unsafeText(value, homes) || unsafeText(text, homes);
-  const leak = capped || leakText(value, homes) || leakText(text, homes);
+  const core = { text, capped, hidden };
+  memo = { key: value, homes: homesKey, core };
+  return core;
+}
+
+function decodeAll(value, homes) {
+  const pre = /^file:/i.test(value) ? 5 : 0;
+  const core = decodeCore(value.slice(pre), homes);
+  const text = value.slice(0, pre) + core.text;
+  const { capped, hidden } = core;
+  scrubWork.steps += (value.length + text.length) * 2;
+  const sensitive =
+    capped || hidden || sensitiveText(value, homes) || sensitiveText(text, homes);
+  const unsafe = capped || hidden || unsafeText(value, homes) || unsafeText(text, homes);
+  const leak = capped || hidden || leakText(value, homes) || leakText(text, homes);
   return { text, sensitive, unsafe, leak, capped };
 }
 
@@ -789,7 +821,7 @@ function encodeEdges(text) {
   scrubWork.steps += text.length;
   const pair = pairsOf(text);
   const matched = new Set(pair.values());
-  const [from, to] = peelRange(text, pair, 0, text.length);
+  const [from, to] = peelRange(text, pair, 0, text.length, matched);
   const enc = (part, keep) =>
     [...part]
       .map((c, i) =>
@@ -869,8 +901,8 @@ function pairsOf(token) {
   return pair;
 }
 
-function peelRange(token, pair, from, to) {
-  while (from < to && OPEN.has(token[from])) {
+function peelRange(token, pair, from, to, stop) {
+  while (from < to && OPEN.has(token[from]) && !(stop && stop.has(from))) {
     from++;
     scrubWork.steps++;
   }
