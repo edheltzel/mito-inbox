@@ -646,11 +646,23 @@ function startCount(value) {
   return n;
 }
 
+function guardFile(rest) {
+  let at = 0;
+  for (;;) {
+    while (at < rest.length && OPEN.has(rest[at])) at++;
+    while (rest[at] === "+" || rest[at] === "@") at++;
+    if (/^file:/i.test(rest.slice(at, at + 5))) return at ? rest.slice(0, at) + "./" + rest.slice(at) : rest;
+    const key = /^[A-Za-z0-9_-]+:/.exec(rest.slice(at, at + 256));
+    if (!key) return rest;
+    at += key[0].length;
+  }
+}
+
 const shown = (prefix, rest) =>
   ABS_START.test(rest)
     ? { text: "…/" + lastSeg(rest), outside: false }
     : {
-        text: prefix + rest.replace(/(?<=^|[:(\[{<`"',;!?+@])file:/gi, "./$&"),
+        text: prefix + guardFile(rest),
         outside: false,
       };
 
@@ -765,29 +777,88 @@ function decodeRun(run) {
 
 let memo = { key: null, homes: null, core: null };
 
-function decodeCore(value, homes) {
-  const homesKey = homes.join("\0");
-  if (memo.key === value && memo.homes === homesKey) return memo.core;
-  const escHome = homes.some((h) => h.includes("%"));
+const PIECES = /([^%0-9A-Fa-f]+)/;
+
+function decodePasses(value) {
   let text = value;
-  let capped = false;
-  let hidden = false;
-  scrubWork.steps += text.length;
   for (let pass = 0; text.includes("%"); pass++) {
     scrubWork.steps += text.length;
     const next = text.replace(ESCAPES, decodeRun);
     if (next === text) break;
-    if (pass === DECODES) {
-      capped = true;
-      break;
-    }
+    if (pass === DECODES) return { text, capped: true };
     text = next;
-    if (escHome && !hidden) {
-      scrubWork.steps += text.length * homes.length;
-      hidden = homes.some((h) => h.length > 1 && text.includes(h));
+  }
+  return { text, capped: false };
+}
+
+function decodeHome(value, homes) {
+  const span = Math.max(...homes.map((h) => h.length));
+  let text = value;
+  scrubWork.steps += text.length;
+  for (let pass = 0; text.includes("%"); pass++) {
+    scrubWork.steps += text.length;
+    const regions = [];
+    const parts = [];
+    let last = 0;
+    let at = 0;
+    ESCAPES.lastIndex = 0;
+    for (let m = ESCAPES.exec(text); m; m = ESCAPES.exec(text)) {
+      parts.push(text.slice(last, m.index));
+      at += m.index - last;
+      const one = decodeRun(m[0]);
+      if (one !== m[0]) regions.push([at, at + one.length]);
+      parts.push(one);
+      at += one.length;
+      last = m.index + m[0].length;
+    }
+    parts.push(text.slice(last));
+    const next = parts.join("");
+    if (!regions.length) break;
+    if (pass === DECODES) return { text, capped: true, hidden: false };
+    text = next;
+    let from = -1;
+    let to = -1;
+    const windows = [];
+    for (const [a, b] of regions) {
+      const lo = Math.max(0, a - span + 1);
+      const hi = Math.min(text.length, b + span - 1);
+      if (lo <= to) to = Math.max(to, hi);
+      else {
+        if (from >= 0) windows.push([from, to]);
+        from = lo;
+        to = hi;
+      }
+    }
+    if (from >= 0) windows.push([from, to]);
+    for (const [lo, hi] of windows) {
+      scrubWork.steps += (hi - lo) * homes.length;
+      const part = text.slice(lo, hi);
+      if (homes.some((h) => h.length > 1 && part.includes(h)))
+        return { text, capped: false, hidden: true };
     }
   }
-  const core = { text, capped, hidden };
+  return { text, capped: false, hidden: false };
+}
+
+function decodeCore(value, homes) {
+  const homesKey = homes.join("\0");
+  if (memo.key === value && memo.homes === homesKey) return memo.core;
+  let core;
+  if (homes.some((h) => h.includes("%"))) core = decodeHome(value, homes);
+  else {
+    scrubWork.steps += value.length;
+    let capped = false;
+    const text = value
+      .split(PIECES)
+      .map((piece, i) => {
+        if (i % 2 || !piece.includes("%")) return piece;
+        const done = decodePasses(piece);
+        capped ||= done.capped;
+        return done.text;
+      })
+      .join("");
+    core = { text, capped, hidden: false };
+  }
   memo = { key: value, homes: homesKey, core };
   return core;
 }
@@ -859,6 +930,19 @@ function mark(found, shown, ctx) {
     const nextOut = render(next);
     if (nextOut === out) break;
     out = nextOut;
+  }
+  const [a, b] = peelRange(out, pairsOf(out), 0, out.length);
+  if ((a > 0 || b < out.length) && a < b) {
+    const core = out.slice(a, b);
+    const d = decodeAll(core, ctx.homes);
+    if (d.sensitive && !d.capped && !HOME_START.test(d.text)) {
+      const next = render("…/" + lastSeg(d.text.slice(lastStart(d.text))));
+      if (next !== core) {
+        const hex = (part) =>
+          part.replace(/[\x21-\x2e\x3a-\x40\x5b-\x60\x7b-\x7e]/g, hexOf);
+        out = hex(out.slice(0, a)) + core + hex(out.slice(b));
+      }
+    }
   }
   return out;
 }
