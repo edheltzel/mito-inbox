@@ -2795,7 +2795,8 @@ const fuzzTokens = (count, folder, home, seed) => {
 
 const fuzzCheck = (count, seed) => {
   const { w, folder } = demoWorld();
-  for (const name of ["@(.", "+(.", "key:(."]) fsmod.symlinkSync(name, join(w.home, name));
+  for (const name of ["@(.", "+(.", "key:(."])
+    fsmod.symlinkSync(name, join(w.home, name));
   const homes = helper.homesOf(w.home);
   const diffs = [];
   for (const x of fuzzTokens(count, folder, w.home, seed)) {
@@ -3084,19 +3085,28 @@ for (const [label, value] of [
   ["brackets", "[draft-~]"],
   ["a pipe and a tilde", "(|~)"],
 ]) {
-  test("U12-78: a wrapped " + label + " in a project folder is a fixed point", async () => {
-    const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/" + value);
-    assert.equal(item.noteOutside, false);
-    assert.ok(item.note.includes("~"), item.note);
-    assert.ok(!item.note.startsWith("…") && !item.note.includes("(…"), item.note);
-    assert.deepEqual(wireTwice(snap, w, 2), snap);
-  });
+  test(
+    "U12-78: a wrapped " + label + " in a project folder is a fixed point",
+    async () => {
+      const { item, snap, w } = await rowFor((x, f) => "note:" + f + "/" + value);
+      assert.equal(item.noteOutside, false);
+      assert.ok(item.note.includes("~"), item.note);
+      assert.ok(!item.note.startsWith("…") && !item.note.includes("(…"), item.note);
+      assert.deepEqual(wireTwice(snap, w, 2), snap);
+    },
+  );
 }
 
 test("U12-78: a query-free file URL with encoded wrappers is a fixed point", () => {
   const { w, folder } = demoWorld();
   const homes = helper.homesOf(w.home);
-  const once = helper.scrubText("file://" + folder + "/<%3F%7C~]%3E.", [folder], homes, { outside: false }, false);
+  const once = helper.scrubText(
+    "file://" + folder + "/<%3F%7C~]%3E.",
+    [folder],
+    homes,
+    { outside: false },
+    false,
+  );
   assert.equal(helper.wire({ items: [{ note: once }] }, homes).items[0].note, once);
 });
 
@@ -3108,7 +3118,9 @@ test("U12-79: a project file name with file: after a plus is kept as written", a
 });
 
 test("U12-79: a home file name with file: after a bang is kept as written", async () => {
-  const { item, snap, w } = await rowFor((x) => "note:" + x.home + "/Documents/draft!file:abc");
+  const { item, snap, w } = await rowFor(
+    (x) => "note:" + x.home + "/Documents/draft!file:abc",
+  );
   assert.equal(item.note, "~/Documents/draft!file:abc");
   assert.equal(item.noteOutside, false);
   assert.deepEqual(wireTwice(snap, w, 2), snap);
@@ -3119,12 +3131,18 @@ for (const [label, build] of [
   ["a fragment", (e) => ("file:" + e).padEnd(65535, "x") + "#"],
   ["a plus", (e) => ("file:+" + e).padEnd(65536, "x")],
 ]) {
-  test("U12-80: a slashless file: value with " + label + " stays under 64 steps per byte", () => {
-    const text = build(E(32, "41"));
-    helper.scrubWork.steps = 0;
-    helper.scrubText(text, [], ["/tmp"], {}, false);
-    assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
-  });
+  test(
+    "U12-80: a slashless file: value with " + label + " stays under 64 steps per byte",
+    () => {
+      const text = build(E(32, "41"));
+      helper.scrubWork.steps = 0;
+      helper.scrubText(text, [], ["/tmp"], {}, false);
+      assert.ok(
+        helper.scrubWork.steps <= 64 * text.length,
+        "took " + helper.scrubWork.steps,
+      );
+    },
+  );
 }
 
 for (const [label, build] of [
@@ -3135,7 +3153,10 @@ for (const [label, build] of [
     const text = build(E(32, "41"));
     helper.scrubWork.steps = 0;
     helper.scrubText(text, [], ["/h%41"], {}, false);
-    assert.ok(helper.scrubWork.steps <= 64 * text.length, "took " + helper.scrubWork.steps);
+    assert.ok(
+      helper.scrubWork.steps <= 64 * text.length,
+      "took " + helper.scrubWork.steps,
+    );
   });
 }
 
@@ -3148,16 +3169,25 @@ for (const [label, value, has] of [
   ["an at tag then wrapped tilde", "@[draft-~]", "draft-~"],
   ["a tag, a key and wrapped tilde", "+key:(draft-~)", "draft-~"],
 ]) {
-  test("U12-82/83: a project name with " + label + " keeps its directory and is stable", async () => {
-    const { item, snap, w, folder } = await rowFor((x, f) => "note:" + f + "/" + value);
-    assert.equal(item.noteOutside, false);
-    assert.ok(item.note.includes(has), item.note);
-    assert.ok(!item.note.includes("…"), item.note);
-    assert.deepEqual(wireTwice(snap, w, 2), snap);
-    const homes = helper.homesOf(w.home);
-    const first = helper.scrubText(folder + "/" + value, [folder], homes, { outside: false }, false);
-    assert.equal(helper.wire({ items: [{ note: first }] }, homes).items[0].note, first);
-  });
+  test(
+    "U12-82/83: a project name with " + label + " keeps its directory and is stable",
+    async () => {
+      const { item, snap, w, folder } = await rowFor((x, f) => "note:" + f + "/" + value);
+      assert.equal(item.noteOutside, false);
+      assert.ok(item.note.includes(has), item.note);
+      assert.ok(!item.note.includes("…"), item.note);
+      assert.deepEqual(wireTwice(snap, w, 2), snap);
+      const homes = helper.homesOf(w.home);
+      const first = helper.scrubText(
+        folder + "/" + value,
+        [folder],
+        homes,
+        { outside: false },
+        false,
+      );
+      assert.equal(helper.wire({ items: [{ note: first }] }, homes).items[0].note, first);
+    },
+  );
 }
 
 test("U12-87: a home file name with a tag and an opener survives a symlink loop on the second pass", () => {
@@ -3176,7 +3206,7 @@ test("U12-87: a home file name with a tag and an opener survives a symlink loop 
   }
 });
 
-test("U12-87: a home file name with file: after a plus is kept as written", async () => {
+test("U12-84/87: a home file name with file: after a plus is kept as written", async () => {
   const { item, snap, w } = await rowFor((x) => "note:" + x.home + "/+file:demo.md");
   assert.equal(item.note, "~/+file:demo.md");
   assert.deepEqual(wireTwice(snap, w, 2), snap);

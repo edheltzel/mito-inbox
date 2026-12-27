@@ -649,7 +649,7 @@ function startCount(value) {
 function guardFile(rest) {
   let at = 0;
   for (;;) {
-    for (let moved = true; moved; ) {
+    for (let moved = true; moved;) {
       moved = false;
       while (OPEN.has(rest[at])) {
         at++;
@@ -672,7 +672,7 @@ const shown = (prefix, rest) =>
   ABS_START.test(rest)
     ? { text: "…/" + lastSeg(rest), outside: false }
     : {
-        text: prefix + guardFile(rest),
+        text: prefix ? prefix + rest : guardFile(rest),
         outside: false,
       };
 
@@ -1069,7 +1069,7 @@ function fileValue(whole, ctx, found, capped) {
   return mark(found, showPath(path || "/", ctx), ctx);
 }
 
-function scrubToken(token, ctx, found, bare) {
+function scrubOnce(token, ctx, found, bare) {
   const pair = pairsOf(token);
   let [at, end] = peelRange(token, pair, 0, token.length);
   if (at >= end) return token;
@@ -1147,6 +1147,17 @@ function scrubToken(token, ctx, found, bare) {
   }
   const tail = tails.reverse().join("");
   return (/…\/$/.test(out) && tail.startsWith(".") ? out.slice(0, -1) : out) + tail;
+}
+
+function scrubToken(token, ctx, found, bare) {
+  let result = scrubOnce(token, ctx, found, bare);
+  const plain = { folders: [], homes: ctx.homes };
+  for (let i = 0; i < 3 && result !== token; i++) {
+    const next = scrubOnce(result, plain, { outside: false }, bare);
+    if (next === result) break;
+    result = next;
+  }
+  return result;
 }
 
 function mapTokens(text, change) {
