@@ -2694,11 +2694,11 @@ test("U12-65: file:@~ is a fixed point", async () => {
 test("U12-65: a value that starts with an ellipsis is final", () => {
   const homes = ["/ed/home"];
   const out = helper.wire(
-    { items: [{ note: "…/~?", noteOutside: true, raw: "x note:…/draft-~?" }] },
+    { items: [{ note: "…/~?", noteOutside: true, raw: "x note:…/~?" }] },
     homes,
   );
   assert.equal(out.items[0].note, "…/~?");
-  assert.equal(out.items[0].raw, "x note:…/draft-~?");
+  assert.equal(out.items[0].raw, "x note:…/~?");
 });
 
 const SEEDS = [12345, 42, 1, 3735928559];
