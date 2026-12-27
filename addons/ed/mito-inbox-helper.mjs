@@ -649,9 +649,19 @@ function startCount(value) {
 function guardFile(rest) {
   let at = 0;
   for (;;) {
-    while (at < rest.length && OPEN.has(rest[at])) at++;
-    while (rest[at] === "+" || rest[at] === "@") at++;
-    if (/^file:/i.test(rest.slice(at, at + 5))) return at ? rest.slice(0, at) + "./" + rest.slice(at) : rest;
+    for (let moved = true; moved; ) {
+      moved = false;
+      while (OPEN.has(rest[at])) {
+        at++;
+        moved = true;
+      }
+      while (rest[at] === "+" || rest[at] === "@") {
+        at++;
+        moved = true;
+      }
+    }
+    if (/^file:/i.test(rest.slice(at, at + 5)))
+      return at ? rest.slice(0, at) + "./" + rest.slice(at) : rest;
     const key = /^[A-Za-z0-9_-]+:/.exec(rest.slice(at, at + 256));
     if (!key) return rest;
     at += key[0].length;
@@ -885,6 +895,8 @@ const cappedMark = (text) => {
     : { text: "…", outside: true };
 };
 
+const SIM_KEY = /[A-Za-z0-9_-]+:/y;
+
 const hexOf = (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
 
 function encodeEdges(text) {
@@ -931,16 +943,49 @@ function mark(found, shown, ctx) {
     if (nextOut === out) break;
     out = nextOut;
   }
-  const [a, b] = peelRange(out, pairsOf(out), 0, out.length);
-  if ((a > 0 || b < out.length) && a < b) {
-    const core = out.slice(a, b);
+  const pair = pairsOf(out);
+  let [at, end] = peelRange(out, pair, 0, out.length);
+  const edges = [[0, at]];
+  const settle = () => {
+    if (at < end && OPEN.has(out[at])) {
+      const [from, to] = peelRange(out, pair, at, end);
+      edges.push([at, from]);
+      at = from;
+      end = to;
+    }
+  };
+  while (at < end) {
+    const c = out[at];
+    if ((c === "+" || c === "@") && end - at > 1) {
+      at++;
+      settle();
+      continue;
+    }
+    SIM_KEY.lastIndex = at;
+    const key = SIM_KEY.exec(out);
+    if (key && at + key[0].length < end) {
+      at += key[0].length;
+      settle();
+      continue;
+    }
+    break;
+  }
+  const wrapped = end < out.length || edges.some(([x, y]) => y > x);
+  if (wrapped && at < end) {
+    const core = out.slice(at, end);
     const d = decodeAll(core, ctx.homes);
     if (d.sensitive && !d.capped && !HOME_START.test(d.text)) {
       const next = render("…/" + lastSeg(d.text.slice(lastStart(d.text))));
       if (next !== core) {
         const hex = (part) =>
           part.replace(/[\x21-\x2e\x3a-\x40\x5b-\x60\x7b-\x7e]/g, hexOf);
-        out = hex(out.slice(0, a)) + core + hex(out.slice(b));
+        let rebuilt = "";
+        let last = 0;
+        for (const [x, y] of edges) {
+          rebuilt += out.slice(last, x) + hex(out.slice(x, y));
+          last = y;
+        }
+        out = rebuilt + out.slice(last, end) + hex(out.slice(end));
       }
     }
   }
